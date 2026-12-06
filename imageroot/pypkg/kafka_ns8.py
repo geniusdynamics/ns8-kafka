@@ -794,6 +794,17 @@ def wait_ready(timeout=300):
     return False
 
 
+def require_broker(timeout=240):
+    """True when the broker answers. A broker that is (re)starting, for
+    example right after a restart of the pod, is waited for."""
+    if broker_ready():
+        return True
+    if unit_state("broker") in ("activating", "active", "reloading"):
+        log("Waiting for the Kafka broker to start")
+        return wait_ready(timeout)
+    return False
+
+
 # Topics
 
 TOPIC_LINE_RE = re.compile(r"^Topic:\s*(\S+)\s.*PartitionCount:\s*(\d+)\s.*ReplicationFactor:\s*(\d+)(?:\s.*Configs:\s*(.*))?$")

@@ -16,6 +16,8 @@ topics = []
 error = ""
 if kf.configured():
     try:
+        if not kf.require_broker(timeout=60):
+            raise RuntimeError("Kafka is not running")
         for t in kf.describe_topics().values():
             topics.append({"name": t["name"], "partitions": t["partitions"],
                            "replication_factor": t["replication_factor"],

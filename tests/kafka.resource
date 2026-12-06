@@ -48,3 +48,8 @@ Probe
     Should Be Equal As Integers    ${rc}  0    ${output}
     ${result} =    Evaluate    json.loads($output)    modules=json
     RETURN    ${result}
+
+Broker Should Be Ready
+    [Arguments]    ${module_id}
+    ${status} =    Run Action    ${module_id}    get-kafka-status
+    Should Be True    ${status}[broker][ready]    ${status}

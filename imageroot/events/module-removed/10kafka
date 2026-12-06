@@ -27,6 +27,8 @@ if not kf.configured() or not removed or removed == kf.env("MODULE_ID"):
 clients = kf.load_clients()
 if removed in clients:
     try:
+        if not kf.require_broker():
+            raise RuntimeError("Kafka is not running")
         kf.revoke_user(kf.client_username(removed))
         print(f"Kafka client {removed} revoked", file=sys.stderr)
     except Exception as ex:

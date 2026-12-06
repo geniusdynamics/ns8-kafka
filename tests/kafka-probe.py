@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 
 op, topic = sys.argv[1], sys.argv[2]
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 10
@@ -32,7 +33,8 @@ config = (
     f"username=\"{grant['username']}\" password=\"{grant['password']}\";\n"
 )
 bootstrap = grant["bootstrap_servers"][0]
-group = (grant.get("group_prefix") or grant["client_id"]) + "-probe"
+# A new consumer group every run: it reads the topic from the beginning
+group = (grant.get("group_prefix") or grant["client_id"]) + "-probe-" + uuid.uuid4().hex[:8]
 
 if op == "produce":
     records = "".join(json.dumps({"id": f"probe-{i}", "type": "Delivery"}) + "\n" for i in range(count))

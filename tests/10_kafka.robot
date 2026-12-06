@@ -82,8 +82,8 @@ Password is not stored in clear
 
 Data survives a restart
     Execute Command    runagent -m ${module_id} systemctl --user restart kafka.service
-    ${status} =    Run Action    ${module_id}    get-kafka-status
-    Should Be True    ${status}[broker][ready]
+    # The pod is up before the broker: kafka-app is still starting
+    Wait Until Keyword Succeeds    180s    5s    Broker Should Be Ready    ${module_id}
     ${result} =    Probe    ${module_id}    consume    ${topic}    10
     Should Be True    ${result}[ok]    ${result}
 

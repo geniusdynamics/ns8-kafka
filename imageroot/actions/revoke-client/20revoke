@@ -20,6 +20,9 @@ if not kf.configured():
     kf.validation_error("", "", "not_configured")
 client_id = kf.resolve_client_id(data)
 username = kf.client_username(client_id)
+if not kf.require_broker():
+    kf.error("Kafka is not running")
+    sys.exit(1)
 try:
     revoked = kf.revoke_user(username)
 except kf.ToolError as ex:

@@ -38,6 +38,9 @@ if consume and not group_prefix:
 if not kf.GROUP_PREFIX_RE.match(group_prefix):
     kf.validation_error("group_prefix", group_prefix, "invalid")
 
+if not kf.require_broker():
+    kf.error("Kafka is not running")
+    sys.exit(1)
 try:
     existing = kf.describe_topics()
 except kf.ToolError as ex:
