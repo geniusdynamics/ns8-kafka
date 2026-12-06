@@ -1,172 +1,342 @@
-# ns8-kickstart
+# ns8-kafka
 
-This is a template module for [NethServer 8](https://github.com/NethServer/ns8-core).
-To start a new module from it:
+[Apache Kafka](https://kafka.apache.org/) 4.4 event streaming for other
+[NethServer 8](https://github.com/NethServer/ns8-core) modules: a single
+KRaft node (broker and controller in one process), with SCRAM-SHA-512
+client authentication and ACLs, and three optional components:
 
-1. Click on [Use this template](https://github.com/NethServer/ns8-kickstart/generate).
-   Name your repo with `ns8-` prefix (e.g. `ns8-mymodule`). 
-   Do not end your module name with a number, like ~~`ns8-baaad2`~~!
+- **bridge**: copies the messages of NATS JetStream subjects of an
+  [ns8-nats](https://github.com/geniusdynamics/ns8-nats) instance into a
+  Kafka topic ([Redpanda Connect](https://github.com/redpanda-data/connect));
+- **archive**: writes the records of Kafka topics to an S3 bucket of an
+  [ns8-seaweedfs](https://github.com/geniusdynamics/ns8-seaweedfs)
+  instance, as zstd-compressed JSON lines objects (Redpanda Connect);
+- **dashboard**: [Kafbat UI](https://github.com/kafbat/kafka-ui) behind
+  Traefik, with OpenID Connect login.
 
-1. Clone the repository, enter the cloned directory and
-   [configure your GIT identity](https://git-scm.com/book/en/v2/Getting-Started-First-Time-Git-Setup#_your_identity)
+Version 1 runs one broker per instance: there is no multi-broker
+clustering and every topic has replication factor 1.
 
-1. Rename some references inside the repo:
-   ```
-   modulename=$(basename $(pwd) | sed 's/^ns8-//') &&
-   git mv imageroot/systemd/user/kickstart.service imageroot/systemd/user/${modulename}.service &&
-   git mv imageroot/systemd/user/kickstart-app.service imageroot/systemd/user/${modulename}-app.service && 
-   git mv tests/kickstart.robot tests/${modulename}.robot &&
-   sed -i "s/kickstart/${modulename}/g" $(find .github/ * -type f) &&
-   git commit -a -m "Repository initialization"
-   ```
+## Architecture
 
-1. Edit this `README.md` file, by replacing this section with your module
-   description
+ns8-kafka is the "ultimate" stage of the KumoMTA event pipeline:
 
-1. Adjust `.github/workflows` to your needs. `clean-registry.yml` might
-   need the proper list of image names to work correctly. Unused workflows
-   can be disabled from the GitHub Actions interface.
+```
+                         real-time events (JetStream, user/password)
+ns8-kumomta ───────────────────────────────────────────▶ ns8-nats
+     │                                                      │
+     │ full log firehose                                    │ bridge (Redpanda Connect,
+     │ (SCRAM-SHA-512, "direct" mode)                       │ runs in ns8-kafka,
+     ▼                                                      ▼ "bridged" mode)
+ ns8-kafka ◀────────────────────────────────────────────────┘
+     │
+     │ archive (Redpanda Connect, runs in ns8-kafka):
+     │ batches of ~50000 records or 5 minutes per partition
+     ▼
+ ns8-seaweedfs S3   <topic>/year=YYYY/month=MM/day=DD/hour=HH/<uuid>.jsonl.zst
+```
 
-1. Commit and push your local changes
+- In **direct** mode ns8-kumomta produces every log record to Kafka
+  itself, with credentials from the `grant-client` action of this module.
+- In **bridged** mode ns8-kumomta sends every record to NATS only and holds
+  no Kafka credentials; the bridge of this module consumes the KumoMTA
+  stream (`KUMOMTA_<MODULE_ID>`, subjects `kumomta.<module_id>.>`) with
+  durable JetStream consumers and produces to the topic, keyed by the
+  record `id`, so all events of a message land in one partition.
+- SeaweedFS never talks to KumoMTA: the archive reads Kafka and writes
+  objects to a bucket. The objects can be queried in place by any engine
+  that reads Hive-partitioned JSON lines (DuckDB, Trino, Spark...).
+
+Inside the module, everything runs in one rootless pod `kafka`:
+
+| Unit | Container | Role |
+|---|---|---|
+| `kafka.service` | pod | publishes the client port on the node cluster VPN address and the dashboard port on loopback |
+| `kafka-app.service` | `docker.io/apache/kafka:4.4.0` | broker and controller |
+| `kafbat-app.service` | `ghcr.io/kafbat/kafka-ui:v1.5.1` | optional dashboard |
+| `bridge-app.service` | `docker.io/redpandadata/connect:4.121.0` | optional bridge |
+| `archive-app.service` | `docker.io/redpandadata/connect:4.121.0` | optional archive |
+
+Kafka listeners:
+
+| Listener | Address | Security | Users |
+|---|---|---|---|
+| `CLIENT` | allocated port, published on the cluster VPN address | SASL_PLAINTEXT, SCRAM-SHA-512 | client modules |
+| `INTERNAL` | `localhost:9092` inside the pod | SASL_PLAINTEXT, SCRAM-SHA-512 | CLI tools, dashboard, pipelines, inter-broker |
+| `CONTROLLER` | `127.0.0.1:9093` inside the pod | SASL_PLAINTEXT, PLAIN | the broker itself (KRaft controllers cannot use SCRAM) |
+
+The `StandardAuthorizer` is on with `allow.everyone.if.no.acl.found=false`:
+the module admin `ns8admin` is the only super user, every other user has
+only the ACLs this module gives it. The module formats the storage itself
+before the first start (`kafka-storage.sh format --add-scram`), because the
+image entrypoint does not add SCRAM credentials. Topics are never created
+automatically by producers (`auto.create.topics.enable=false`).
+
+The client port is reachable from the cluster VPN only: the cluster network
+is in the trusted firewall zone and no public port is opened. The traffic
+is not encrypted by Kafka; it travels in the WireGuard tunnel between
+nodes.
+
+Only Apache-2.0 components of Redpanda Connect are used: `nats_jetstream`
+input, `kafka_franz` input and output, `aws_s3` output.
 
 ## Install
 
-Instantiate the module with:
-
-    add-module ghcr.io/nethserver/kickstart:latest 1
-
-The output of the command will return the instance name.
-Output example:
-
-    {"module_id": "kickstart1", "image_name": "kickstart", "image_url": "ghcr.io/nethserver/kickstart:latest"}
+    add-module ghcr.io/geniusdynamics/kafka:latest 1
 
 ## Configure
 
-Let's assume that the mattermost instance is named `kickstart1`.
+    api-cli run module/kafka1/configure-module --data '{"retention_hours": 168, "heap_mb": 512}'
 
-Launch `configure-module`, by setting the following parameters:
-- `host`: a fully qualified domain name for the application
-- `http2https`: enable or disable HTTP to HTTPS redirection (true/false)
-- `lets_encrypt`: enable or disable Let's Encrypt certificate (true/false)
+All attributes are optional: an attribute missing from the input keeps its
+current value, so `{}` starts the broker with the defaults.
 
+| Attribute | Default | Meaning |
+|---|---|---|
+| `retention_hours` | 168 | default retention of the topics (`log.retention.hours`) |
+| `heap_mb` | 512 | JVM heap of the broker. Kafka also uses the free memory of the node as page cache: 512 MiB fits small nodes, raise it for heavy traffic |
+| `ui_enabled` | false | run the Kafbat UI dashboard |
+| `ui_host`, `ui_http2https`, `ui_lets_encrypt` | | Traefik route of the dashboard |
+| `ui_heap_mb` | 256 | JVM heap of the dashboard |
+| `oidc_provider` | | module ID of an ns8-idp instance, or `manual` |
+| `oidc_domain` | | with ns8-idp: user domain of the realm |
+| `oidc_issuer`, `oidc_client_id`, `oidc_client_secret` | | with `manual` (the secret is write-only) |
+| `oidc_allowed_groups` | [] | groups allowed to use the dashboard |
+| `bridge` | disabled | see below |
+| `archive` | disabled | see below |
 
-Example:
+Read the configuration (no secrets) and the state:
+
+    api-cli run module/kafka1/get-configuration
+    api-cli run module/kafka1/get-kafka-status
+    api-cli run module/kafka1/list-topics
+    api-cli run module/kafka1/list-clients
+
+### Dashboard
+
+The dashboard is off by default and is never exposed without
+authentication: turning it on needs `ui_host` and an OIDC provider.
+
+- **ns8-idp** (`oidc_provider` = its module ID, for example `idp1`): the
+  module binds the user domain `oidc_domain` and registers its OIDC client
+  in the realm of that domain with the `register-client` action of
+  ns8-idp (role `clientadm`). The client ID is the module ID. When ns8-idp
+  raises `service-oidc-changed`, the client is registered again.
+
+      api-cli run module/kafka1/configure-module --data '{"ui_enabled": true, "ui_host": "kafka.example.org", "oidc_provider": "idp1", "oidc_domain": "ad.example.org", "oidc_allowed_groups": ["kafka-admins"]}'
+
+- **manual** (ns8-keycloak, goauthentik, zitadel, any OIDC provider):
+  create a confidential client with the redirect URI
+  `https://<ui_host>/login/oauth2/code/ns8` and pass `oidc_issuer`,
+  `oidc_client_id` and `oidc_client_secret`.
+
+Without `oidc_allowed_groups` every user who can log in to the provider
+has full access to the dashboard (it connects to Kafka as the module
+admin). With it, only users whose token carries one of the groups in the
+`groups` claim are allowed: configure the provider to send that claim.
+
+### Bridge
 
 ```
-api-cli run configure-module --agent module/kickstart1 --data - <<EOF
-{
-  "host": "kickstart.domain.com",
-  "http2https": true,
-  "lets_encrypt": false
-}
-EOF
+api-cli run module/kafka1/configure-module --data '{
+  "bridge": {
+    "enabled": true,
+    "nats_module": "nats1",
+    "subjects": ["kumomta.kumomta1.>"],
+    "stream": "KUMOMTA_KUMOMTA1",
+    "topic": "kumomta.logs",
+    "partitions": 3,
+    "retention_hours": 720
+  }
+}'
 ```
 
-The above command will:
-- start and configure the kickstart instance
-- configure a virtual host for trafik to access the instance
+The module calls `grant-client` of `nats1` (role `natsclient`) with
+`{"subscribe": subjects, "stream": {"name": stream, "subjects": subjects},
+"consumer": true}` and stores the returned user in a 0600 file. Each
+subject is consumed by a durable consumer named
+`<module_id>-bridge-<hash of the subject>` from the beginning of the
+stream. The topic is created if missing and the bridge produces to it with
+its own SCRAM user `ns8-bridge` (WRITE and DESCRIBE on the topic only),
+zstd compression, the record `id` as message key and the NATS subject in
+the `nats_subject` header. On `service-nats-changed` of that instance the
+credentials are requested again; when the instance is removed the bridge
+is turned off.
 
-## Get the configuration
-You can retrieve the configuration with
+### Archive
 
 ```
-api-cli run get-configuration --agent module/kickstart1
+api-cli run module/kafka1/configure-module --data '{
+  "archive": {
+    "enabled": true,
+    "s3_module": "seaweedfs1",
+    "bucket": "kumomta-logs",
+    "topics": ["kumomta.logs"]
+  }
+}'
 ```
+
+The module calls `grant-client` of `seaweedfs1` (role `s3client`) with
+`{"bucket": bucket, "access": "readwrite"}`. The archive consumes the
+topics in the consumer group `<module_id>-archive` as the SCRAM user
+`ns8-archive` (READ and DESCRIBE on the topics, READ on the group), batches
+the records of each partition (`batch_count`, default 50000, or
+`batch_period_minutes`, default 5), joins them as JSON lines, compresses
+them with zstd and writes one object per batch:
+
+    <topic>/year=YYYY/month=MM/day=DD/hour=HH/<uuid>.jsonl.zst
+
+The date is the Kafka timestamp of the first record of the batch, in UTC.
+S3 requests use path-style URLs. Offsets are committed after the object is
+written: delivery is at least once. On `service-s3-changed` of that
+instance the credentials are requested again; when the instance is removed
+the archive is turned off.
+
+## Client contract
+
+Service discovery: `module/<module_id>/srv/tcp/kafka` (no secrets)
+
+| Field | Example |
+|---|---|
+| `host` | `10.5.4.1` (cluster VPN address of the node) |
+| `port` | `20001` |
+| `bootstrap` | `10.5.4.1:20001` |
+| `security_protocol` | `SASL_PLAINTEXT` |
+| `sasl_mechanism` | `SCRAM-SHA-512` |
+| `module_id`, `node_id`, `version` | `kafka1`, `1`, `4.4.0` |
+
+When the record changes (configuration, VPN address change) the module
+raises `service-kafka-changed` with `{key, module_id, module_uuid, node,
+host, port, bootstrap}`.
+
+```python
+rdb = agent.redis_connect(use_replica=True)
+kafka = agent.list_service_providers(rdb, "kafka", "tcp")
+```
+
+A client module declares `kafka@any:kafkaclient` in its
+`org.nethserver.authorizations` label and calls `grant-client`. Its client
+ID is always its own module ID (an administrator can pass `client_id`):
+
+```python
+response = agent.tasks.run(agent_id="module/kafka1", action="grant-client", data={
+    "topics": [{"name": "kumomta.logs", "partitions": 3, "retention_hours": 720}],
+    "produce": ["kumomta.logs"],
+    "consume": [],
+    "group_prefix": "",
+})
+agent.assert_exp(response["exit_code"] == 0)
+# {"client_id": "kumomta1", "username": "ns8c-kumomta1", "password": "...",
+#  "mechanism": "SCRAM-SHA-512", "security_protocol": "SASL_PLAINTEXT",
+#  "bootstrap_servers": ["10.5.4.1:20001"],
+#  "topics": [{"name": "kumomta.logs", "partitions": 3, "retention_hours": 720}],
+#  "produce": ["kumomta.logs"], "consume": [], "group_prefix": ""}
+```
+
+- `topics`: created if missing. `partitions` only increases an existing
+  topic, `retention_hours` sets its retention.
+- `produce`: WRITE and DESCRIBE on each topic.
+- `consume`: READ and DESCRIBE on each topic, and READ on the consumer
+  groups whose name starts with `group_prefix` (default: the client ID).
+- Topics in `produce` or `consume` must exist or be listed in `topics`.
+- Every call rotates the password; the previous one stops working. The
+  password appears only in this output: store it in a 0600 file. Kafka
+  keeps only the salted SCRAM keys.
+- Transactional producers are not covered by the ACLs of v1 (no
+  TRANSACTIONAL_ID permissions).
+
+`revoke-client` deletes the user and its ACLs (the topics and their data
+are kept). The module also revokes a client when it receives the
+`module-removed` event of that module. `list-clients` (readers) lists
+client IDs, users, topics and group prefixes, never passwords.
+
+librdkafka (KumoMTA) settings:
+
+```
+bootstrap.servers = 10.5.4.1:20001
+security.protocol = SASL_PLAINTEXT
+sasl.mechanism    = SCRAM-SHA-512
+sasl.username     = ns8c-kumomta1
+sasl.password     = <password>
+compression.type  = zstd
+```
+
+Java clients:
+
+```
+security.protocol=SASL_PLAINTEXT
+sasl.mechanism=SCRAM-SHA-512
+sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="ns8c-kumomta1" password="<password>";
+```
+
+## Secrets
+
+- The admin password, the SCRAM passwords of the pipelines and the
+  credentials obtained from ns8-nats, ns8-seaweedfs and ns8-idp live in
+  `state/secrets.env` (0600). They reach the containers through 0600 env
+  files rendered at each start and, in the broker container, 0600 files
+  under `/tmp/ns8`.
+- No secret goes to the module environment, Redis, a command line or the
+  logs. The Kafka CLI tools use `--command-config` and
+  `--add-config-file`; the storage format passes its arguments in a Java
+  argument file; its output, which contains the SCRAM keys, is filtered.
+- Reader actions (`get-*`, `list-*`) never return secrets: only
+  `oidc_client_secret_set`.
+
+## Backup, restore and clone
+
+The backup holds `state/secrets.env`, the client registry
+`state/clients.json`, the module environment and, from the `kafka-data`
+volume, only the **KRaft metadata log** (`__cluster_metadata-0`) and
+`meta.properties`. The message data is **not** backed up:
+
+- Kafka is a stream buffer with a limited retention: its segments can be
+  large and change all the time, so a file-level copy is big and of
+  little value;
+- the archive pipeline keeps a long-term copy of the records in S3, which
+  has its own backup.
+
+The metadata log holds the topics and their settings, the SCRAM users and
+the ACLs. A restored instance therefore has the same topics, clients and
+credentials: clients keep working with their passwords, the partitions
+start empty and the committed consumer offsets are gone (the archive
+starts again from the beginning of the new data). The pipelines and the
+dashboard ask their providers for new credentials, since the restored
+instance has a new module ID. Let's Encrypt is turned off after a restore
+or a clone: turn it on again once the DNS points to the new node.
+
+A clone copies everything, message data included.
 
 ## Uninstall
 
-To uninstall the instance:
+    remove-module --no-preserve kafka1
 
-    remove-module --no-preserve kickstart1
-
-## Update
-
-To Update the instance:
-
-    api-cli run update-module --data '{"module_url":"ghcr.io/nethserver/kickstart:latest","instances":["kickstart1"],"force":true}'
-
-## Smarthost setting discovery
-
-Some configuration settings, like the smarthost setup, are not part of the
-`configure-module` action input: they are discovered by looking at some
-Redis keys.  To ensure the module is always up-to-date with the
-centralized [smarthost
-setup](https://nethserver.github.io/ns8-core/core/smarthost/) every time
-kickstart starts, the command `bin/discover-smarthost` runs and refreshes
-the `state/smarthost.env` file with fresh values from Redis.
-
-Furthermore if smarthost setup is changed when kickstart is already
-running, the event handler `events/smarthost-changed/10reload_services`
-restarts the main module service.
-
-See also the `systemd/user/kickstart.service` file.
-
-This setting discovery is just an example to understand how the module is
-expected to work: it can be rewritten or discarded completely.
+The pipeline credentials are given back to ns8-nats and ns8-seaweedfs, and
+client modules lose their Kafka users with the module.
 
 ## Debug
 
-some CLI are needed to debug
+    runagent -m kafka1 systemctl --user status kafka.service kafka-app.service
+    runagent -m kafka1 podman logs --tail 100 kafka-app
 
-- The module runs under an agent that initiate a lot of environment variables (in /home/kickstart1/.config/state), it could be nice to verify them
-on the root terminal
+Run the Kafka tools as the admin inside the broker container:
 
-    `runagent -m kickstart1 env`
+    runagent -m kafka1 podman exec kafka-app /opt/kafka/bin/kafka-topics.sh \
+        --bootstrap-server localhost:9092 --command-config /tmp/ns8/admin.properties --describe
 
-- you can become runagent for testing scripts and initiate all environment variables
-  
-    `runagent -m kickstart1`
+    runagent -m kafka1 podman exec kafka-app /opt/kafka/bin/kafka-consumer-groups.sh \
+        --bootstrap-server localhost:9092 --command-config /tmp/ns8/admin.properties --describe --all-groups
 
- the path become : 
-```
-    echo $PATH
-    /home/kickstart1/.config/bin:/usr/local/agent/pyenv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/usr/
-```
-
-- if you want to debug a container or see environment inside
- `runagent -m kickstart1`
- ```
-podman ps
-CONTAINER ID  IMAGE                                      COMMAND               CREATED        STATUS        PORTS                    NAMES
-d292c6ff28e9  localhost/podman-pause:4.6.1-1702418000                          9 minutes ago  Up 9 minutes  127.0.0.1:20015->80/tcp  80b8de25945f-infra
-d8df02bf6f4a  docker.io/library/postgres:15.5-alpine3.19          --character-set-s...  9 minutes ago  Up 9 minutes  127.0.0.1:20015->80/tcp  postgresql-app
-9e58e5bd676f  docker.io/library/nginx:stable-alpine3.17  nginx -g daemon o...  9 minutes ago  Up 9 minutes  127.0.0.1:20015->80/tcp  kickstart-app
-```
-
-you can see what environment variable is inside the container
-```
-podman exec  kickstart-app env
-TERM=xterm
-container=podman
-NGINX_VERSION=1.24.0
-PKG_RELEASE=1
-NJS_VERSION=0.7.12
-NGINX_IMAGE=docker.io/nginx:stable-alpine3.17
-CONFIG_DATABASE_URI="postgresql://postgres:Nethesis,1234@127.0.0.1:5432/toto"
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-HOME=/root
-```
-
-you can run a shell inside the container
-
-```
-podman exec -ti   kickstart-app sh
-/ # 
-```
 ## Testing
 
-Test the module using the `test-module.sh` script:
+    ./test-module.sh <NODE_ADDR> ghcr.io/geniusdynamics/kafka:latest
 
-
-    ./test-module.sh <NODE_ADDR> ghcr.io/nethserver/kickstart:latest
-
-The tests are made using [Robot Framework](https://robotframework.org/)
+The [Robot Framework](https://robotframework.org/) suite installs the
+module, configures it, grants a client, produces and consumes records with
+the Kafka console tools of the module image from a container on the host
+network (like a client on another node), checks the ACLs and the
+revocation, and removes the module.
 
 ## UI translation
 
 Translated with [Weblate](https://hosted.weblate.org/projects/ns8/).
-
-To setup the translation process:
-
-- add [GitHub Weblate app](https://docs.weblate.org/en/latest/admin/continuous.html#github-setup) to your repository
-- add your repository to [hosted.weblate.org]((https://hosted.weblate.org) or ask a NethServer developer to add it to ns8 Weblate project
