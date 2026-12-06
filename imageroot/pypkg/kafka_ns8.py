@@ -47,6 +47,9 @@ UI_CONTAINER_PORT = 8080
 BRIDGE_HTTP_PORT = 4195
 ARCHIVE_HTTP_PORT = 4196
 SCRAM_MECHANISM = "SCRAM-SHA-512"
+# The client listener also accepts PLAIN, for clients whose librdkafka has
+# no SCRAM support (the KumoMTA build): same users and passwords
+CLIENT_MECHANISMS = ["SCRAM-SHA-512", "PLAIN"]
 SCRAM_ITERATIONS = 8192
 SECURITY_PROTOCOL = "SASL_PLAINTEXT"
 OIDC_REGISTRATION = "ns8"
@@ -300,7 +303,9 @@ cp /etc/ns8kafka/server.properties /tmp/ns8/server.properties
 cat >>/tmp/ns8/server.properties <<EOF
 listener.name.controller.plain.sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="ns8admin" password="${pw}" user_ns8admin="${pw}";
 listener.name.internal.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="ns8admin" password="${pw}";
+listener.name.client.plain.sasl.jaas.config=${KAFKA_PLAIN_JAAS:-org.apache.kafka.common.security.plain.PlainLoginModule required;}
 EOF
+unset KAFKA_PLAIN_JAAS
 
 # Client configuration of the admin, for the CLI tools run by the module
 # actions with podman exec
@@ -387,7 +392,7 @@ def broker_files():
         "sasl.mechanism.controller.protocol=PLAIN",
         "listener.name.controller.sasl.enabled.mechanisms=PLAIN",
         "listener.name.internal.sasl.enabled.mechanisms=SCRAM-SHA-512",
-        "listener.name.client.sasl.enabled.mechanisms=SCRAM-SHA-512",
+        "listener.name.client.sasl.enabled.mechanisms=" + ",".join(CLIENT_MECHANISMS),
         "listener.name.client.scram-sha-512.sasl.jaas.config="
         "org.apache.kafka.common.security.scram.ScramLoginModule required;",
         "authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer",
@@ -414,6 +419,7 @@ def broker_files():
         "KAFKA_ADMIN_PASSWORD": read_secrets().get("KAFKA_ADMIN_PASSWORD", ""),
         "KAFKA_CLUSTER_ID": env("KAFKA_CLUSTER_ID"),
         "KAFKA_HEAP_OPTS": f"-Xms{heap}m -Xmx{heap}m",
+        "KAFKA_PLAIN_JAAS": plain_jaas(),
     }
     return {
         "kafka/server.properties": ("\n".join(props), 0o644),
@@ -421,6 +427,50 @@ def broker_files():
         "kafka/log4j2.yaml": (LOG4J2, 0o644),
         "kafka.env": (envfile_text(envfile), 0o600),
     }
+
+
+PLAIN_FILE = "plain-users.env"
+
+
+def read_plain_users():
+    """{username: password} of the PLAIN mechanism of the client listener.
+    PLAIN checks the clear password, so the broker needs it: it is kept in
+    this 0600 file and in the 0600 env file of the broker only."""
+    return read_envfile(state_path(PLAIN_FILE))
+
+
+def set_plain_user(username, password):
+    """Add, change or (password None) remove a PLAIN user. Returns True if
+    the file changed."""
+    users = read_plain_users()
+    if password is None:
+        if username not in users:
+            return False
+        users.pop(username)
+    else:
+        if users.get(username) == password:
+            return False
+        users[username] = password
+    write_private(state_path(PLAIN_FILE), envfile_text(users))
+    return True
+
+
+def plain_jaas():
+    users = read_plain_users()
+    entries = "".join(f' user_{u}="{p}"' for u, p in sorted(users.items()))
+    return f"org.apache.kafka.common.security.plain.PlainLoginModule required{entries};"
+
+
+def apply_plain_users():
+    """The PLAIN users are read by the broker at start only: restart it
+    when they changed. Clients reconnect by themselves."""
+    if not render_changed("broker") or not unit_active("broker"):
+        return False
+    log("PLAIN users changed: restarting the Kafka broker")
+    systemctl("restart", UNITS["broker"], check=True)
+    if not wait_ready(timeout=300):
+        raise ToolError("The Kafka broker did not restart")
+    return True
 
 
 def oidc_settings():
@@ -1031,7 +1081,7 @@ def publish_record(rdb=None, fire_event=True):
         "port": str(port),
         "bootstrap": f"{host}:{port}",
         "security_protocol": SECURITY_PROTOCOL,
-        "sasl_mechanism": SCRAM_MECHANISM,
+        "sasl_mechanism": ",".join(CLIENT_MECHANISMS),
         "module_id": module_id,
         "node_id": env("NODE_ID"),
         "version": kafka_version(),

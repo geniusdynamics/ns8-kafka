@@ -11,7 +11,10 @@
 # the produce topics; READ and DESCRIBE on the consume topics and READ on
 # the consumer groups starting with group_prefix). Every call rotates the
 # password; it exists only in this output, which goes to the caller and is
-# never logged. Kafka stores only the salted SCRAM keys.
+# never logged. Kafka stores the salted SCRAM keys; the client listener
+# also accepts SASL/PLAIN with the same password, which the broker checks
+# in clear: it is kept in the 0600 file state/plain-users.env, and the
+# broker restarts to load it.
 #
 
 import json
@@ -55,6 +58,9 @@ username = kf.client_username(client_id)
 password = kf.new_password()
 try:
     result = kf.grant_user(username, password, topics, produce, consume, group_prefix)
+    # Same user and password for SASL/PLAIN on the client listener
+    kf.set_plain_user(username, password)
+    kf.apply_plain_users()
 except kf.ToolError as ex:
     kf.error(f"Cannot grant {username}: {ex}")
     sys.exit(1)
@@ -78,6 +84,7 @@ json.dump({
     "username": username,
     "password": password,
     "mechanism": kf.SCRAM_MECHANISM,
+    "mechanisms": kf.CLIENT_MECHANISMS,
     "security_protocol": kf.SECURITY_PROTOCOL,
     "bootstrap_servers": [kf.bootstrap()],
     "topics": [{"name": t["name"],

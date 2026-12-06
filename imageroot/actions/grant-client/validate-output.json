@@ -8,7 +8,8 @@
         "client_id": {"type": "string"},
         "username": {"type": "string"},
         "password": {"type": "string"},
-        "mechanism": {"type": "string", "enum": ["SCRAM-SHA-512"]},
+        "mechanism": {"type": "string", "enum": ["SCRAM-SHA-512"], "description": "Preferred SASL mechanism"},
+        "mechanisms": {"type": "array", "items": {"type": "string", "enum": ["SCRAM-SHA-512", "PLAIN"]}, "description": "SASL mechanisms the client listener accepts for this user, same password"},
         "security_protocol": {"type": "string", "enum": ["SASL_PLAINTEXT"]},
         "bootstrap_servers": {"type": "array", "items": {"type": "string"}},
         "topics": {

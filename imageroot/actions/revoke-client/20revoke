@@ -6,7 +6,7 @@
 #
 
 #
-# Delete the SCRAM user and the ACLs of a client (role kafkaclient). The
+# Delete the SCRAM and PLAIN user and the ACLs of a client (role kafkaclient). The
 # topics and their data are kept. Also run by the module-removed event
 # handler.
 #
@@ -25,6 +25,8 @@ if not kf.require_broker():
     sys.exit(1)
 try:
     revoked = kf.revoke_user(username)
+    revoked = kf.set_plain_user(username, None) or revoked
+    kf.apply_plain_users()
 except kf.ToolError as ex:
     kf.error(f"Cannot revoke {username}: {ex}")
     sys.exit(1)

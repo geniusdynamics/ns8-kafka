@@ -2,8 +2,8 @@
 
 [Apache Kafka](https://kafka.apache.org/) 4.4 event streaming for other
 [NethServer 8](https://github.com/NethServer/ns8-core) modules: a single
-KRaft node (broker and controller in one process), with SCRAM-SHA-512
-client authentication and ACLs, and three optional components:
+KRaft node (broker and controller in one process), with SCRAM-SHA-512 (or
+PLAIN) client authentication and ACLs, and three optional components:
 
 - **bridge**: copies the messages of NATS JetStream subjects of an
   [ns8-nats](https://github.com/geniusdynamics/ns8-nats) instance into a
@@ -26,7 +26,7 @@ ns8-kafka is the "ultimate" stage of the KumoMTA event pipeline:
 ns8-kumomta ───────────────────────────────────────────▶ ns8-nats
      │                                                      │
      │ full log firehose                                    │ bridge (Redpanda Connect,
-     │ (SCRAM-SHA-512, "direct" mode)                       │ runs in ns8-kafka,
+     │ (SASL/PLAIN, "direct" mode)                          │ runs in ns8-kafka,
      ▼                                                      ▼ "bridged" mode)
  ns8-kafka ◀────────────────────────────────────────────────┘
      │
@@ -61,7 +61,7 @@ Kafka listeners:
 
 | Listener | Address | Security | Users |
 |---|---|---|---|
-| `CLIENT` | allocated port, published on the cluster VPN address | SASL_PLAINTEXT, SCRAM-SHA-512 | client modules |
+| `CLIENT` | allocated port, published on the cluster VPN address | SASL_PLAINTEXT, SCRAM-SHA-512 or PLAIN | client modules |
 | `INTERNAL` | `localhost:9092` inside the pod | SASL_PLAINTEXT, SCRAM-SHA-512 | CLI tools, dashboard, pipelines, inter-broker |
 | `CONTROLLER` | `127.0.0.1:9093` inside the pod | SASL_PLAINTEXT, PLAIN | the broker itself (KRaft controllers cannot use SCRAM) |
 
@@ -76,6 +76,28 @@ The client port is reachable from the cluster VPN only: the cluster network
 is in the trusted firewall zone and no public port is opened. The traffic
 is not encrypted by Kafka; it travels in the WireGuard tunnel between
 nodes.
+
+### SASL/PLAIN on the client listener
+
+The client listener accepts SCRAM-SHA-512 and PLAIN with the same users and
+passwords. PLAIN exists because some clients cannot do SCRAM: the
+librdkafka bundled with KumoMTA is built without OpenSSL and libsasl2, so it
+supports PLAIN only (and no zstd compression: KumoMTA uses lz4).
+
+Trade-offs, accepted because the listener is reachable from the WireGuard
+cluster VPN only:
+
+- PLAIN sends the password in clear inside the SASL_PLAINTEXT connection
+  (the VPN encrypts it between nodes).
+- The broker checks PLAIN passwords in clear, so it must know them: the
+  passwords of the clients are kept in the 0600 file
+  `state/plain-users.env` and in the 0600 env file of the broker, never in
+  reader output. SCRAM alone would need only the salted keys.
+- Kafka reads the PLAIN users (listener JAAS configuration) only at start:
+  per-listener JAAS settings are not dynamically reconfigurable. Every
+  `grant-client` and `revoke-client` therefore restarts the broker (about
+  15 seconds); clients reconnect by themselves. Grants happen when a client
+  module is configured, not in normal operation.
 
 Only Apache-2.0 components of Redpanda Connect are used: `nats_jetstream`
 input, `kafka_franz` input and output, `aws_s3` output.
@@ -202,7 +224,7 @@ Service discovery: `module/<module_id>/srv/tcp/kafka` (no secrets)
 | `port` | `20001` |
 | `bootstrap` | `10.5.4.1:20001` |
 | `security_protocol` | `SASL_PLAINTEXT` |
-| `sasl_mechanism` | `SCRAM-SHA-512` |
+| `sasl_mechanism` | `SCRAM-SHA-512,PLAIN` (accepted mechanisms, SCRAM preferred) |
 | `module_id`, `node_id`, `version` | `kafka1`, `1`, `4.4.0` |
 
 When the record changes (configuration, VPN address change) the module
@@ -227,7 +249,8 @@ response = agent.tasks.run(agent_id="module/kafka1", action="grant-client", data
 })
 agent.assert_exp(response["exit_code"] == 0)
 # {"client_id": "kumomta1", "username": "ns8c-kumomta1", "password": "...",
-#  "mechanism": "SCRAM-SHA-512", "security_protocol": "SASL_PLAINTEXT",
+#  "mechanism": "SCRAM-SHA-512", "mechanisms": ["SCRAM-SHA-512", "PLAIN"],
+#  "security_protocol": "SASL_PLAINTEXT",
 #  "bootstrap_servers": ["10.5.4.1:20001"],
 #  "topics": [{"name": "kumomta.logs", "partitions": 3, "retention_hours": 720}],
 #  "produce": ["kumomta.logs"], "consume": [], "group_prefix": ""}
@@ -239,18 +262,21 @@ agent.assert_exp(response["exit_code"] == 0)
 - `consume`: READ and DESCRIBE on each topic, and READ on the consumer
   groups whose name starts with `group_prefix` (default: the client ID).
 - Topics in `produce` or `consume` must exist or be listed in `topics`.
+- The user can authenticate with SCRAM-SHA-512 (`mechanism`, preferred) or
+  PLAIN, with the same password (`mechanisms`).
 - Every call rotates the password; the previous one stops working. The
   password appears only in this output: store it in a 0600 file. Kafka
-  keeps only the salted SCRAM keys.
+  keeps the salted SCRAM keys; the PLAIN copy stays in 0600 files of this
+  module (see above). The call restarts the broker to load the PLAIN user.
 - Transactional producers are not covered by the ACLs of v1 (no
   TRANSACTIONAL_ID permissions).
 
-`revoke-client` deletes the user and its ACLs (the topics and their data
-are kept). The module also revokes a client when it receives the
+`revoke-client` deletes the SCRAM and PLAIN user and its ACLs (the topics
+and their data are kept). The module also revokes a client when it receives the
 `module-removed` event of that module. `list-clients` (readers) lists
 client IDs, users, topics and group prefixes, never passwords.
 
-librdkafka (KumoMTA) settings:
+librdkafka with SCRAM support:
 
 ```
 bootstrap.servers = 10.5.4.1:20001
@@ -260,6 +286,9 @@ sasl.username     = ns8c-kumomta1
 sasl.password     = <password>
 compression.type  = zstd
 ```
+
+KumoMTA (librdkafka without OpenSSL and libsasl2): `sasl.mechanism = PLAIN`
+and `compression.type = lz4`, the rest unchanged.
 
 Java clients:
 
@@ -273,7 +302,8 @@ sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule require
 
 - The admin password, the SCRAM passwords of the pipelines and the
   credentials obtained from ns8-nats, ns8-seaweedfs and ns8-idp live in
-  `state/secrets.env` (0600). They reach the containers through 0600 env
+  `state/secrets.env` (0600); the PLAIN passwords of the clients in
+  `state/plain-users.env` (0600). They reach the containers through 0600 env
   files rendered at each start and, in the broker container, 0600 files
   under `/tmp/ns8`.
 - No secret goes to the module environment, Redis, a command line or the
@@ -285,8 +315,8 @@ sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule require
 
 ## Backup, restore and clone
 
-The backup holds `state/secrets.env`, the client registry
-`state/clients.json`, the module environment and, from the `kafka-data`
+The backup holds `state/secrets.env`, `state/plain-users.env`, the client
+registry `state/clients.json`, the module environment and, from the `kafka-data`
 volume, only the **KRaft metadata log** (`__cluster_metadata-0`) and
 `meta.properties`. The message data is **not** backed up:
 
@@ -334,7 +364,8 @@ Run the Kafka tools as the admin inside the broker container:
 The [Robot Framework](https://robotframework.org/) suite installs the
 module, configures it, grants a client, produces and consumes records with
 the Kafka console tools of the module image from a container on the host
-network (like a client on another node), checks the ACLs and the
+network (like a client on another node), with SCRAM-SHA-512 and with
+SASL/PLAIN, checks the ACLs, where the clear password is stored, the
 revocation, and removes the module.
 
 ## UI translation

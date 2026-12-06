@@ -30,6 +30,8 @@ if removed in clients:
         if not kf.require_broker():
             raise RuntimeError("Kafka is not running")
         kf.revoke_user(kf.client_username(removed))
+        kf.set_plain_user(kf.client_username(removed), None)
+        kf.apply_plain_users()
         print(f"Kafka client {removed} revoked", file=sys.stderr)
     except Exception as ex:
         kf.warning(f"Cannot revoke the Kafka client {removed}: {ex}")

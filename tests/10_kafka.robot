@@ -4,6 +4,7 @@ Documentation    Single node broker: install, configure, client credentials,
 ...              revocation, removal.
 Library    SSHLibrary
 Library    String
+Library    Collections
 Resource    kafka.resource
 
 *** Variables ***
@@ -38,7 +39,7 @@ Status reports a ready broker
 
 Service record is published without secrets
     ${output} =    Execute Command    redis-cli hgetall module/${module_id}/srv/tcp/kafka
-    Should Contain    ${output}    SCRAM-SHA-512
+    Should Contain    ${output}    SCRAM-SHA-512,PLAIN
     Should Contain    ${output}    SASL_PLAINTEXT
     Should Not Contain    ${output}    password
 
@@ -53,6 +54,7 @@ Grant client credentials
     ${grant} =    Grant Client    ${module_id}    {"client_id": "robot", "topics": [{"name": "${topic}", "partitions": 3, "retention_hours": 48}], "produce": ["${topic}"], "consume": ["${topic}"]}
     Should Be Equal    ${grant}[username]    ns8c-robot
     Should Be Equal    ${grant}[mechanism]    SCRAM-SHA-512
+    Should Contain    ${grant}[mechanisms]    PLAIN
     Should Be Equal    ${grant}[security_protocol]    SASL_PLAINTEXT
     Should Be Equal As Integers    ${grant}[password_length]    64
     Should Be Equal As Integers    ${grant}[topics][0][partitions]    3
@@ -68,16 +70,32 @@ Client can produce and consume
     ${result} =    Probe    ${module_id}    consume    ${topic}    10
     Should Be True    ${result}[ok]    ${result}
 
+Client can produce with SASL/PLAIN
+    # librdkafka builds without SCRAM (KumoMTA) use PLAIN, same credentials
+    ${result} =    Probe    ${module_id}    produce-plain    ${topic}    5
+    Should Be True    ${result}[ok]    ${result}
+    ${result} =    Probe    ${module_id}    consume    ${topic}    15
+    Should Be True    ${result}[ok]    ${result}
+
 Client cannot read other topics
     Run Action    ${module_id}    grant-client    {"client_id": "other", "topics": [{"name": "robot.private"}], "produce": ["robot.private"]}
     ${result} =    Probe    ${module_id}    denied    robot.private    1
     Should Be True    ${result}[ok]    ${result}
     Run Action    ${module_id}    revoke-client    {"client_id": "other"}
 
-Password is not stored in clear
-    ${rc} =    Execute Command    python3 -c 'import json; print(json.load(open("/root/kafka-grant.json"))["password"])' > /root/kafka-pw && grep -rqsF -f /root/kafka-pw /home/${module_id}/.config/state /home/${module_id}/.local/share/containers/storage/volumes
-    ...    return_rc=True  return_stdout=False
-    Should Not Be Equal As Integers    ${rc}  0
+Password is stored in clear only in the 0600 PLAIN files
+    # SASL/PLAIN needs the clear password on the broker side: only the
+    # PLAIN users file and the env file of the broker hold it, both 0600.
+    # The data volume holds the salted SCRAM keys only.
+    Execute Command    python3 -c 'import json; print(json.load(open("/root/kafka-grant.json"))["password"])' > /root/kafka-pw
+    ${output} =    Execute Command    grep -rlsF -f /root/kafka-pw /home/${module_id}/.config/state /home/${module_id}/.local/share/containers/storage/volumes | sort
+    @{files} =    Split To Lines    ${output}
+    @{expected} =    Create List    /home/${module_id}/.config/state/kafka.env    /home/${module_id}/.config/state/plain-users.env
+    Lists Should Be Equal    ${files}    ${expected}
+    FOR    ${file}    IN    @{files}
+        ${mode} =    Execute Command    stat -c %a ${file}
+        Should Be Equal    ${mode}    600
+    END
     Execute Command    rm -f /root/kafka-pw
 
 Data survives a restart
