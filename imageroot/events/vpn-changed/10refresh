@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# The cluster VPN changed: if the VPN address of this node is not the one
+# the client listener is published and advertised on, restart the pod with
+# the new address and publish it (service-kafka-changed).
+#
+
+import sys
+import agent
+import kafka_ns8 as kf
+
+if not kf.configured():
+    sys.exit(0)
+rdb = agent.redis_connect(use_replica=True)
+record = rdb.hgetall(f"module/{kf.env('MODULE_ID')}/srv/tcp/{kf.SERVICE}")
+if record.get("host") == kf.local_host():
+    sys.exit(0)
+agent.run_helper("systemctl", "--user", "-T", "try-restart", kf.UNITS["pod"])
+kf.publish_record()

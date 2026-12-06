@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# The clone has the data, the metadata (topics, SCRAM users, ACLs) and the
+# settings of the source. configure-module keeps the settings and obtains
+# new pipeline and dashboard credentials for the new module ID. Let's
+# Encrypt is turned off: the DNS may not point to this node yet.
+#
+
+import os
+import agent
+import agent.tasks
+
+agent.unset_env("KAFBAT_ROUTE")
+ret = agent.tasks.run(agent_id=os.environ["AGENT_ID"], action="configure-module",
+                      data={"ui_lets_encrypt": False})
+agent.assert_exp(ret["exit_code"] == 0, "configure-module failed")

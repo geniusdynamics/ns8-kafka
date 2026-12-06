@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# ExecStartPost of kafka-app.service: wait until the broker answers an
+# authenticated admin request (the first start formats the storage), then
+# publish the service record.
+#
+
+import sys
+import kafka_ns8 as kf
+
+if not kf.wait_ready(timeout=540):
+    kf.error("The Kafka broker is not ready")
+    sys.exit(1)
+try:
+    kf.publish_record()
+except Exception as ex:
+    kf.warning(f"Cannot publish the service record: {ex}")

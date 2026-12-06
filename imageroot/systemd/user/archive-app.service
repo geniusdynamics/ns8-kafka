@@ -1,0 +1,38 @@
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Optional archive: consume Kafka topics and write batches of records as
+# zstd-compressed JSON lines objects to an ns8-seaweedfs bucket.
+# Configuration in state/connect/archive.yaml, credentials in the 0600 env
+# file state/archive.env.
+#
+[Unit]
+Description=Redpanda Connect pipeline: Kafka to S3 archive
+BindsTo=kafka.service
+After=kafka.service kafka-app.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+Environment=PODMAN_SYSTEMD_UNIT=%n
+EnvironmentFile=%S/state/environment
+WorkingDirectory=%S/state
+Restart=always
+RestartSec=10
+TimeoutStartSec=120
+TimeoutStopSec=60
+ExecStartPre=runagent kafka-prepare archive
+ExecStart=/usr/bin/podman run --pod-id-file %t/kafka.pod-id \
+    --replace --name %N \
+    --sdnotify=conmon --cgroups=no-conmon \
+    --env-file=%S/state/archive.env \
+    --volume=%S/state/connect:/ns8:z \
+    ${CONNECT_IMAGE} run /ns8/archive.yaml
+ExecStop=/usr/bin/podman stop --ignore -t 30 %N
+ExecStopPost=/usr/bin/podman rm --ignore -f %N
+
+[Install]
+WantedBy=kafka.service

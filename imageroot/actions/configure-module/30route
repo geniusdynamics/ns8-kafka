@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Traefik route of the dashboard: set when it is enabled, removed when it
+# is disabled. Without the dashboard nothing listens behind the loopback
+# port.
+#
+
+import os
+import agent
+import agent.tasks
+import kafka_ns8 as kf
+
+kf.reload_environment()
+if kf.env_bool("KAFBAT_ENABLED"):
+    agent.set_route({
+        "instance": kf.env("MODULE_ID"),
+        "url": f"http://127.0.0.1:{kf.ports()['ui']}",
+        "host": kf.env("KAFBAT_HOST"),
+        "http2https": kf.env_bool("KAFBAT_HTTP2HTTPS"),
+        "lets_encrypt": kf.env_bool("KAFBAT_LETS_ENCRYPT"),
+    })
+    agent.set_env("KAFBAT_ROUTE", "1")
+elif kf.env("KAFBAT_ROUTE") == "1":
+    ret = agent.tasks.run(agent_id=agent.resolve_agent_id("traefik@node"), action="delete-route",
+                          data={"instance": os.environ["MODULE_ID"]}, extra={"isNotificationHidden": True})
+    if ret["exit_code"] != 0:
+        kf.warning("Cannot remove the route of the dashboard")
+    agent.set_env("KAFBAT_ROUTE", "0")

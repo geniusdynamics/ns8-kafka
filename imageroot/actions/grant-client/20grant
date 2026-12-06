@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Create or update the Kafka client of a module (role kafkaclient):
+# missing topics, a SCRAM-SHA-512 user and its ACLs (WRITE and DESCRIBE on
+# the produce topics; READ and DESCRIBE on the consume topics and READ on
+# the consumer groups starting with group_prefix). Every call rotates the
+# password; it exists only in this output, which goes to the caller and is
+# never logged. Kafka stores only the salted SCRAM keys.
+#
+
+import json
+import sys
+import time
+import kafka_ns8 as kf
+
+data = json.load(sys.stdin)
+if not kf.configured():
+    kf.validation_error("", "", "not_configured")
+client_id = kf.resolve_client_id(data)
+
+topics = []
+for item in data.get("topics", []):
+    name = item["name"]
+    if not kf.TOPIC_RE.match(name) or name.startswith("__"):
+        kf.validation_error("topics", name, "invalid")
+    topics.append({"name": name, "partitions": item.get("partitions"), "retention_hours": item.get("retention_hours")})
+produce = sorted(set(data.get("produce", [])))
+consume = sorted(set(data.get("consume", [])))
+group_prefix = (data.get("group_prefix") or "").strip()
+if consume and not group_prefix:
+    group_prefix = client_id
+if not kf.GROUP_PREFIX_RE.match(group_prefix):
+    kf.validation_error("group_prefix", group_prefix, "invalid")
+
+try:
+    existing = kf.describe_topics()
+except kf.ToolError as ex:
+    kf.error(f"Kafka is not available: {ex}")
+    sys.exit(1)
+declared = {t["name"] for t in topics}
+for name in produce + consume:
+    if name not in declared and name not in existing:
+        kf.validation_error("topics", name, "topic_not_found")
+
+username = kf.client_username(client_id)
+password = kf.new_password()
+try:
+    result = kf.grant_user(username, password, topics, produce, consume, group_prefix)
+except kf.ToolError as ex:
+    kf.error(f"Cannot grant {username}: {ex}")
+    sys.exit(1)
+print(f"Kafka user {username} granted: {result['added']} ACLs added, {result['removed']} removed", file=sys.stderr)
+
+clients = kf.load_clients()
+clients[client_id] = {
+    "client_id": client_id,
+    "username": username,
+    "produce": produce,
+    "consume": consume,
+    "group_prefix": group_prefix if consume else "",
+    "topics": sorted(declared),
+    "updated": int(time.time()),
+}
+kf.save_clients(clients)
+
+current = kf.describe_topics()
+json.dump({
+    "client_id": client_id,
+    "username": username,
+    "password": password,
+    "mechanism": kf.SCRAM_MECHANISM,
+    "security_protocol": kf.SECURITY_PROTOCOL,
+    "bootstrap_servers": [kf.bootstrap()],
+    "topics": [{"name": t["name"],
+                "partitions": current.get(t["name"], {}).get("partitions", t["partitions"] or 1),
+                "retention_hours": kf.retention_hours_of(current.get(t["name"], {}))}
+               for t in topics],
+    "produce": produce,
+    "consume": consume,
+    "group_prefix": group_prefix if consume else "",
+}, fp=sys.stdout)

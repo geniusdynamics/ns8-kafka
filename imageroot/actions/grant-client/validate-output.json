@@ -1,0 +1,30 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Kafka client credentials",
+    "$id": "http://nethserver.org/json-schema/task/output/kafka/grant-client",
+    "type": "object",
+    "required": ["client_id", "username", "password", "mechanism", "security_protocol", "bootstrap_servers", "topics"],
+    "properties": {
+        "client_id": {"type": "string"},
+        "username": {"type": "string"},
+        "password": {"type": "string"},
+        "mechanism": {"type": "string", "enum": ["SCRAM-SHA-512"]},
+        "security_protocol": {"type": "string", "enum": ["SASL_PLAINTEXT"]},
+        "bootstrap_servers": {"type": "array", "items": {"type": "string"}},
+        "topics": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["name", "partitions", "retention_hours"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "partitions": {"type": "integer"},
+                    "retention_hours": {"type": "integer"}
+                }
+            }
+        },
+        "produce": {"type": "array", "items": {"type": "string"}},
+        "consume": {"type": "array", "items": {"type": "string"}},
+        "group_prefix": {"type": "string"}
+    }
+}

@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# State of the broker and of the optional units, endpoint and counters. No
+# secrets: readers can run it.
+
+import json
+import sys
+import kafka_ns8 as kf
+
+configured = kf.configured()
+ready = configured and kf.unit_active("broker") and kf.broker_ready()
+components = {}
+for name in kf.OPTIONAL:
+    components[name] = {"enabled": kf.component_enabled(name), "state": kf.unit_state(name)}
+json.dump({
+    "configured": configured,
+    "broker": {"state": kf.unit_state("broker") if configured else "inactive", "ready": ready},
+    "components": components,
+    "bootstrap": kf.bootstrap() if configured else "",
+    "version": kf.kafka_version(),
+    "ui_url": f"https://{kf.env('KAFBAT_HOST')}/" if components["kafbat"]["enabled"] else "",
+    "clients_count": len(kf.load_clients()),
+}, fp=sys.stdout)

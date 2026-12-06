@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# The ns8-idp instance of the dashboard login changed (for example its
+# host name, thus the issuer URL): register the OIDC client again and
+# restart the dashboard if its settings changed.
+#
+
+import json
+import os
+import sys
+import agent
+import kafka_ns8 as kf
+
+event = json.load(sys.stdin)
+source = os.environ.get("AGENT_EVENT_SOURCE", "").removeprefix("module/") or event.get("module_id", "")
+provider = kf.env("KAFBAT_OIDC_PROVIDER")
+if not kf.component_enabled("kafbat") or provider in ("", kf.OIDC_MANUAL) or source != provider:
+    sys.exit(0)
+try:
+    oidc = kf.register_oidc_client()
+except Exception as ex:
+    kf.error(f"Cannot register the OIDC client of the dashboard: {ex}")
+    sys.exit(1)
+agent.mset_env({"KAFBAT_OIDC_ISSUER": oidc["issuer"], "KAFBAT_OIDC_CLIENT_ID": oidc["client_id"]})
+os.environ.update({"KAFBAT_OIDC_ISSUER": oidc["issuer"], "KAFBAT_OIDC_CLIENT_ID": oidc["client_id"]})
+if kf.render_changed("kafbat"):
+    agent.run_helper("systemctl", "--user", "-T", "try-restart", kf.UNITS["kafbat"])

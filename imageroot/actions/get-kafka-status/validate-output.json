@@ -1,0 +1,27 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Kafka status",
+    "$id": "http://nethserver.org/json-schema/task/output/kafka/get-kafka-status",
+    "type": "object",
+    "required": ["configured", "broker", "components", "bootstrap", "version", "ui_url", "clients_count"],
+    "properties": {
+        "configured": {"type": "boolean"},
+        "broker": {
+            "type": "object",
+            "required": ["state", "ready"],
+            "properties": {"state": {"type": "string"}, "ready": {"type": "boolean"}}
+        },
+        "components": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "required": ["enabled", "state"],
+                "properties": {"enabled": {"type": "boolean"}, "state": {"type": "string"}}
+            }
+        },
+        "bootstrap": {"type": "string"},
+        "version": {"type": "string"},
+        "ui_url": {"type": "string"},
+        "clients_count": {"type": "integer"}
+    }
+}

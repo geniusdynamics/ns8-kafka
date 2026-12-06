@@ -1,0 +1,41 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Grant Kafka client credentials",
+    "$id": "http://nethserver.org/json-schema/task/input/kafka/grant-client",
+    "description": "Role kafkaclient (authorization kafka@any:kafkaclient). A module caller always acts on its own client ID; client_id is for administrators. Every call rotates the password. Topics listed in produce or consume must exist or be listed in topics",
+    "examples": [
+        {
+            "topics": [{"name": "kumomta.logs", "partitions": 3, "retention_hours": 720}],
+            "produce": ["kumomta.logs"],
+            "consume": [],
+            "group_prefix": ""
+        },
+        {
+            "client_id": "robot",
+            "consume": ["kumomta.logs"],
+            "group_prefix": "robot-"
+        }
+    ],
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "client_id": {"type": "string", "pattern": "^([a-z][a-z0-9_.-]{0,62})?$"},
+        "topics": {
+            "type": "array",
+            "description": "Topics to create if missing. partitions only increases an existing topic; retention_hours sets its retention",
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                    "name": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,249}$"},
+                    "partitions": {"type": "integer", "minimum": 1, "maximum": 1000},
+                    "retention_hours": {"type": "integer", "minimum": 1, "maximum": 87600}
+                }
+            }
+        },
+        "produce": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,249}$"}, "description": "Topics the client writes to: WRITE and DESCRIBE"},
+        "consume": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,249}$"}, "description": "Topics the client reads: READ and DESCRIBE, plus READ on the consumer groups starting with group_prefix"},
+        "group_prefix": {"type": "string", "pattern": "^[A-Za-z0-9._-]{0,200}$", "description": "Prefix of the consumer group names of the client. Default: the client ID"}
+    }
+}

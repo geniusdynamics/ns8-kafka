@@ -2,6 +2,7 @@
 
 #
 # Copyright (C) 2023 Nethesis S.r.l.
+# Copyright (C) 2026 Genius Dynamics
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 
@@ -11,9 +12,9 @@ set -e
 # Prepare variables for later use
 images=()
 # The image will be pushed to GitHub container registry
-repobase="${REPOBASE:-ghcr.io/nethserver}"
+repobase="${REPOBASE:-ghcr.io/geniusdynamics}"
 # Configure the image name
-reponame="kickstart"
+reponame="kafka"
 # Node.js 25+ no longer ships Corepack, install it from npm
 # renovate: datasource=npm packageName=corepack
 corepack_version=0.36.0
@@ -21,36 +22,43 @@ corepack_version=0.36.0
 # Create a new empty container image
 container=$(buildah from scratch)
 
-# Reuse existing nodebuilder-kickstart container, to speed up builds
-if ! buildah containers --format "{{.ContainerName}}" | grep -q nodebuilder-kickstart; then
+# Reuse existing nodebuilder-kafka container, to speed up builds
+if ! buildah containers --format "{{.ContainerName}}" | grep -q nodebuilder-kafka; then
     echo "Pulling NodeJS runtime..."
-    buildah from --name nodebuilder-kickstart -v "${PWD}:/usr/src:Z" docker.io/library/node:26.13.1-slim
-    buildah run nodebuilder-kickstart sh -c "npm install -g corepack@${corepack_version} && corepack enable"
+    buildah from --name nodebuilder-kafka -v "${PWD}:/usr/src:Z" docker.io/library/node:26.13.1-slim
+    buildah run nodebuilder-kafka sh -c "npm install -g corepack@${corepack_version} && corepack enable"
 fi
 
 echo "Build static UI files with node..."
 buildah run \
     --workingdir=/usr/src/ui \
     --env="NODE_OPTIONS=--openssl-legacy-provider" \
-    nodebuilder-kickstart \
+    nodebuilder-kafka \
     sh -c "yarn install && yarn build"
 
 # Add imageroot directory to the container image
 buildah add "${container}" imageroot /imageroot
 buildah add "${container}" ui/dist /ui
-# Setup the entrypoint, ask to reserve one TCP port with the label and set a rootless container
-# Select you image(s) with the label org.nethserver.images
-# ghcr.io/xxxxx is the GitHub container registry or your own registry or docker.io for Docker Hub
-# The image tag is set to latest by default, but can be overridden with the IMAGETAG environment variable
-# --label="org.nethserver.images=docker.io/mariadb:13.0.2 docker.io/roundcube/roundcubemail:1.6.19-apache"
-# rootfull=0 === rootless container
-# tcp-ports-demand=1 number of tcp Port to reserve , 1 is the minimum, can be udp or tcp
+# - traefik@node:routeadm: route of the optional Kafbat UI dashboard
+# - nats@any:natsclient, seaweedfs@any:s3client: credentials of the optional
+#   bridge (NATS JetStream -> Kafka) and archive (Kafka -> S3) pipelines,
+#   from the grant-client actions of those modules
+# - idp@any:clientadm: OIDC client of the dashboard in an ns8-idp realm;
+#   cluster:accountconsumer binds the user domain of that realm
+# - two TCP ports: the Kafka client listener, published on the node cluster
+#   VPN address only (the cluster network is in the trusted firewall zone,
+#   no public port is opened), and the dashboard, published on loopback
+#   for Traefik. Controller and internal listeners stay inside the pod.
+# - rootless module; pinned images, tracked by Renovate:
+#   Apache Kafka (KRaft), Kafbat UI, Redpanda Connect (Apache-2.0
+#   components only: nats_jetstream, kafka_franz, aws_s3)
 buildah config --entrypoint=/ \
-    --label="org.nethserver.authorizations=traefik@node:routeadm" \
-    --label="org.nethserver.tcp-ports-demand=1" \
+    --label="org.nethserver.authorizations=traefik@node:routeadm nats@any:natsclient seaweedfs@any:s3client idp@any:clientadm cluster:accountconsumer" \
+    --label="org.nethserver.tcp-ports-demand=2" \
     --label="org.nethserver.rootfull=0" \
-    --label="org.nethserver.min-core=3.20.1" \
-    --label="org.nethserver.images=docker.io/postgres:17.11-alpine docker.io/nginx:1.31.8-alpine" \
+    --label="org.nethserver.min-core=3.13.0" \
+    --label="org.nethserver.volumes=kafka-data" \
+    --label="org.nethserver.images=docker.io/apache/kafka:4.4.0 ghcr.io/kafbat/kafka-ui:v1.5.1 docker.io/redpandadata/connect:4.121.0" \
     "${container}"
 # Commit the image
 buildah commit "${container}" "${repobase}/${reponame}"

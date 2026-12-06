@@ -1,0 +1,23 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Kafka topics",
+    "$id": "http://nethserver.org/json-schema/task/output/kafka/list-topics",
+    "type": "object",
+    "required": ["topics", "error"],
+    "properties": {
+        "topics": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["name", "partitions", "replication_factor", "retention_hours"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "partitions": {"type": "integer"},
+                    "replication_factor": {"type": "integer"},
+                    "retention_hours": {"type": "integer"}
+                }
+            }
+        },
+        "error": {"type": "string"}
+    }
+}

@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# The service record of the ns8-seaweedfs instance of the archive changed
+# (for example its endpoint): ask for fresh credentials and restart the
+# archive.
+#
+
+import json
+import os
+import sys
+import agent
+import kafka_ns8 as kf
+
+event = json.load(sys.stdin)
+source = os.environ.get("AGENT_EVENT_SOURCE", "").removeprefix("module/") or event.get("module_id", "")
+if not kf.component_enabled("archive") or source != kf.env("ARCHIVE_S3"):
+    sys.exit(0)
+try:
+    agent.set_env("ARCHIVE_GRANT", kf.grant_archive_credentials())
+except Exception as ex:
+    kf.error(f"Cannot refresh the S3 credentials of the archive: {ex}")
+    sys.exit(1)
+agent.run_helper("systemctl", "--user", "-T", "try-restart", kf.UNITS["archive"])

@@ -1,0 +1,39 @@
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Apache Kafka, KRaft broker and controller in one process. The start
+# script and server.properties are rendered in state/kafka by
+# kafka-prepare; the admin password comes from the 0600 env file
+# state/kafka.env. The unit is started when the broker answers.
+#
+[Unit]
+Description=Apache Kafka broker
+BindsTo=kafka.service
+After=kafka.service
+Before=kafbat-app.service bridge-app.service archive-app.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+Environment=PODMAN_SYSTEMD_UNIT=%n
+EnvironmentFile=%S/state/environment
+WorkingDirectory=%S/state
+Restart=always
+RestartSec=10
+TimeoutStartSec=600
+TimeoutStopSec=90
+ExecStartPre=runagent kafka-prepare broker
+ExecStart=/usr/bin/podman run --pod-id-file %t/kafka.pod-id \
+    --replace --name %N \
+    --sdnotify=conmon --cgroups=no-conmon \
+    --env-file=%S/state/kafka.env \
+    --entrypoint=/bin/sh \
+    --volume=kafka-data:/var/lib/kafka/data:Z \
+    --volume=%S/state/kafka:/etc/ns8kafka:Z \
+    ${KAFKA_IMAGE} /etc/ns8kafka/start.sh
+ExecStartPost=runagent kafka-started
+ExecStop=/usr/bin/podman stop --ignore -t 75 %N
+ExecStopPost=/usr/bin/podman rm --ignore -f %N

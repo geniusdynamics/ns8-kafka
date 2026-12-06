@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Current settings, endpoint and the modules the settings can refer to.
+# No secrets: only *_set booleans. Readers can run it.
+#
+
+import json
+import sys
+import kafka_ns8 as kf
+
+s = kf.current_settings()
+sec = kf.read_secrets()
+p = kf.ports()
+s.update({
+    "configured": kf.configured(),
+    "host": kf.local_host(),
+    "port": p["client"],
+    "bootstrap": kf.bootstrap(),
+    "security_protocol": kf.SECURITY_PROTOCOL,
+    "sasl_mechanism": kf.SCRAM_MECHANISM,
+    "version": kf.kafka_version(),
+    "node_id": kf.env("NODE_ID"),
+    "oidc_client_secret_set": bool(sec.get("KAFBAT_OIDC_CLIENT_SECRET")),
+    "oidc_redirect_uri": f"https://{s['ui_host']}/login/oauth2/code/{kf.OIDC_REGISTRATION}" if s["ui_host"] else "",
+    "nats_modules": kf.provider_ids("nats", "tcp"),
+    "s3_modules": kf.provider_ids("s3", "tcp"),
+    "oidc_providers": kf.provider_ids("oidc", "http"),
+    "user_domains": kf.user_domains(),
+})
+s["bridge"]["granted"] = bool(kf.env("BRIDGE_GRANT"))
+s["archive"]["granted"] = bool(kf.env("ARCHIVE_GRANT"))
+json.dump(s, fp=sys.stdout)

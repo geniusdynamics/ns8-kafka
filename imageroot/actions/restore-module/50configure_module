@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Start the restored instance with the restored settings (configure-module
+# keeps the attributes missing from its input). Let's Encrypt is turned
+# off: the DNS may not point to this node yet.
+#
+
+import os
+import agent
+import agent.tasks
+
+ret = agent.tasks.run(agent_id=os.environ["AGENT_ID"], action="configure-module",
+                      data={"ui_lets_encrypt": False})
+agent.assert_exp(ret["exit_code"] == 0, "configure-module failed")

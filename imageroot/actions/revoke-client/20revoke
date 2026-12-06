@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Delete the SCRAM user and the ACLs of a client (role kafkaclient). The
+# topics and their data are kept. Also run by the module-removed event
+# handler.
+#
+
+import json
+import sys
+import kafka_ns8 as kf
+
+data = json.load(sys.stdin)
+if not kf.configured():
+    kf.validation_error("", "", "not_configured")
+client_id = kf.resolve_client_id(data)
+username = kf.client_username(client_id)
+try:
+    revoked = kf.revoke_user(username)
+except kf.ToolError as ex:
+    kf.error(f"Cannot revoke {username}: {ex}")
+    sys.exit(1)
+clients = kf.load_clients()
+revoked = bool(clients.pop(client_id, None)) or revoked
+kf.save_clients(clients)
+json.dump({"client_id": client_id, "revoked": revoked}, fp=sys.stdout)
