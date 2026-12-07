@@ -20,6 +20,8 @@ Environment=PODMAN_SYSTEMD_UNIT=%n
 EnvironmentFile=%S/state/environment
 WorkingDirectory=%S/state
 Restart=always
+# The JVM and Redpanda Connect exit with 143 on SIGTERM
+SuccessExitStatus=143
 RestartSec=10
 TimeoutStartSec=300
 TimeoutStopSec=60
@@ -31,7 +33,7 @@ ExecStart=/usr/bin/podman run --pod-id-file %t/kafka.pod-id \
     --volume=%S/state/kafbat:/etc/kafkaui/ns8:Z \
     ${KAFKA_UI_IMAGE}
 ExecStop=/usr/bin/podman stop --ignore -t 30 %N
-ExecStopPost=/usr/bin/podman rm --ignore -f %N
+ExecStopPost=/usr/bin/podman rm --ignore -f --volumes %N
 
 [Install]
 WantedBy=kafka.service

@@ -7,11 +7,13 @@
 # Pod of the module. It publishes the Kafka client listener on the node
 # cluster VPN address and the dashboard port on loopback (kafka-prepare).
 # The optional units (kafbat-app, bridge-app, archive-app) are pulled in
-# when they are enabled (WantedBy=kafka.service).
+# when they are enabled (WantedBy=kafka.service). Wants, not Requires: a
+# restart of the broker (it reloads the PLAIN users) must not restart the
+# pod and the other containers.
 #
 [Unit]
 Description=Apache Kafka pod
-Requires=kafka-app.service
+Wants=kafka-app.service
 Before=kafka-app.service kafbat-app.service bridge-app.service archive-app.service
 
 [Service]

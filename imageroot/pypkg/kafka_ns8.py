@@ -940,11 +940,16 @@ def scram_users():
     return set(re.findall(r"SCRAM credential configs for user-principal '([^']+)'", out))
 
 
-def delete_scram(username):
+def disable_scram(username):
+    """Revoke the SCRAM credential of a user by replacing it with a random
+    password nobody knows. It is never deleted: Kafka 4.4.0 can drop every
+    SCRAM credential when it replays a credential removal at start
+    (ScramDelta.apply detaches the user map of a mechanism that becomes
+    empty while the changes are applied in hash order). Returns True if
+    the user existed."""
     if username not in scram_users():
         return False
-    tool("kafka-configs", "--alter", "--entity-type", "users", "--entity-name", username,
-         "--delete-config", SCRAM_MECHANISM)
+    set_scram(username, new_password())
     return True
 
 
@@ -1033,8 +1038,8 @@ def revoke_user(username):
     acls = list_acls(username)
     if acls:
         acl_change("remove", username, acls)
-    deleted = delete_scram(username)
-    return deleted or bool(acls)
+    disabled = disable_scram(username)
+    return disabled or bool(acls)
 
 
 # ---------------------------------------------------------------------------

@@ -6,7 +6,8 @@
 #
 
 #
-# Delete the SCRAM and PLAIN user and the ACLs of a client (role kafkaclient). The
+# Revoke a client (role kafkaclient): remove its PLAIN user and ACLs and
+# replace its SCRAM credential with a random password (see disable_scram). The
 # topics and their data are kept. Also run by the module-removed event
 # handler.
 #

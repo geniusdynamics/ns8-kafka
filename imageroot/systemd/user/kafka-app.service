@@ -22,6 +22,8 @@ Environment=PODMAN_SYSTEMD_UNIT=%n
 EnvironmentFile=%S/state/environment
 WorkingDirectory=%S/state
 Restart=always
+# The JVM and Redpanda Connect exit with 143 on SIGTERM
+SuccessExitStatus=143
 RestartSec=10
 TimeoutStartSec=600
 TimeoutStopSec=90
@@ -36,4 +38,4 @@ ExecStart=/usr/bin/podman run --pod-id-file %t/kafka.pod-id \
     ${KAFKA_IMAGE} /etc/ns8kafka/start.sh
 ExecStartPost=runagent kafka-started
 ExecStop=/usr/bin/podman stop --ignore -t 75 %N
-ExecStopPost=/usr/bin/podman rm --ignore -f %N
+ExecStopPost=/usr/bin/podman rm --ignore -f --volumes %N

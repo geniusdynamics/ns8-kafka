@@ -271,8 +271,13 @@ agent.assert_exp(response["exit_code"] == 0)
 - Transactional producers are not covered by the ACLs of v1 (no
   TRANSACTIONAL_ID permissions).
 
-`revoke-client` deletes the SCRAM and PLAIN user and its ACLs (the topics
-and their data are kept). The module also revokes a client when it receives the
+`revoke-client` removes the PLAIN user and the ACLs, and replaces the SCRAM
+credential with a random password nobody knows (the topics and their data
+are kept). The SCRAM credential is not deleted on purpose: Kafka 4.4.0 can
+lose every SCRAM credential, the admin's included, when it replays a
+credential removal at the next start (`ScramDelta.apply` detaches the user
+map of a mechanism that becomes empty while it applies the changes in hash
+order). The module also revokes a client when it receives the
 `module-removed` event of that module. `list-clients` (readers) lists
 client IDs, users, topics and group prefixes, never passwords.
 
