@@ -1,5 +1,6 @@
 <!--
   Copyright (C) 2023 Nethesis S.r.l.
+  Copyright (C) 2026 Genius Dynamics
   SPDX-License-Identifier: GPL-3.0-or-later
 -->
 <template>
@@ -9,32 +10,24 @@
         <h2>{{ $t("status.title") }}</h2>
       </cv-column>
     </cv-row>
-    <cv-row v-if="error.getStatus">
+    <cv-row v-for="(message, key) in errors" :key="key">
       <cv-column>
         <NsInlineNotification
           kind="error"
-          :title="$t('action.get-status')"
-          :description="error.getStatus"
+          :title="$t('action.' + actionOf[key])"
+          :description="message"
           :showCloseButton="false"
         />
       </cv-column>
     </cv-row>
-    <cv-row v-if="error.listBackupRepositories">
+    <cv-row
+      v-if="kafka.configured && !kafka.broker.ready && !loading.getKafkaStatus"
+    >
       <cv-column>
         <NsInlineNotification
           kind="error"
-          :title="$t('action.list-backup-repositories')"
-          :description="error.listBackupRepositories"
-          :showCloseButton="false"
-        />
-      </cv-column>
-    </cv-row>
-    <cv-row v-if="error.listBackups">
-      <cv-column>
-        <NsInlineNotification
-          kind="error"
-          :title="$t('action.list-backups')"
-          :description="error.listBackups"
+          :title="$t('status.warning_not_ready')"
+          :description="$t('status.warning_not_ready_description')"
           :showCloseButton="false"
         />
       </cv-column>
@@ -43,29 +36,16 @@
       <cv-column :md="4" :max="4">
         <NsInfoCard
           light
-          :title="$t('status.kickstart_webapp')"
-          :description="this.host ? this.host : $t('status.not_configured')"
-          :icon="Wikis32"
-          :loading="loading.getConfiguration"
-          :isErrorShown="error.getConfiguration"
-          :errorTitle="$t('error.cannot_retrieve_configuration')"
-          :errorDescription="error.getConfiguration"
+          :title="kafkaTitle"
+          :description="kafkaDescription"
+          :icon="Settings32"
+          :loading="loading.getKafkaStatus"
           class="min-height-card"
         >
           <template slot="content">
             <NsButton
-              v-if="this.host"
+              v-if="!kafka.configured && !loading.getKafkaStatus"
               kind="ghost"
-              :icon="Launch20"
-              :disabled="loading.getConfiguration"
-              @click="goToWebapp"
-            >
-              {{ $t("status.open_webapp") }}
-            </NsButton>
-            <NsButton
-              v-else
-              kind="ghost"
-              :disabled="loading.getConfiguration"
               :icon="ArrowRight20"
               @click="goToAppPage(instanceName, 'settings')"
             >
@@ -77,10 +57,30 @@
       <cv-column :md="4" :max="4">
         <NsInfoCard
           light
+          :title="String(kafka.clients_count)"
+          :description="$t('status.clients')"
+          :icon="Application32"
+          :loading="loading.getKafkaStatus"
+          class="min-height-card"
+        >
+          <template slot="content">
+            <NsButton
+              kind="ghost"
+              :icon="ArrowRight20"
+              @click="goToAppPage(instanceName, 'clients')"
+            >
+              {{ $t("status.show_clients") }}
+            </NsButton>
+          </template>
+        </NsInfoCard>
+      </cv-column>
+      <cv-column :md="4" :max="4">
+        <NsInfoCard
+          light
           :title="status.instance || '-'"
           :description="$t('status.app_instance')"
           :icon="Application32"
-          :loading="loading.getStatus || loading.getConfiguration"
+          :loading="loading.getStatus"
           class="min-height-card"
         />
       </cv-column>
@@ -91,7 +91,7 @@
           :titleTooltip="installationNodeTitleTooltip"
           :description="$t('status.installation_node')"
           :icon="Chip32"
-          :loading="loading.getStatus || loading.getConfiguration"
+          :loading="loading.getStatus"
           class="min-height-card"
         />
       </cv-column>
@@ -136,6 +136,43 @@
         />
       </cv-column>
     </cv-row>
+    <!-- optional components -->
+    <template v-if="kafka.configured">
+      <cv-row>
+        <cv-column class="page-subtitle">
+          <h4>{{ $t("status.components") }}</h4>
+        </cv-column>
+      </cv-row>
+      <cv-row>
+        <cv-column
+          v-for="name in ['kafbat', 'bridge', 'archive']"
+          :key="name"
+          :md="4"
+          :max="4"
+        >
+          <NsInfoCard
+            light
+            :title="$t('status.component_' + name)"
+            :description="componentDescription(name)"
+            :icon="Cube32"
+            :loading="loading.getKafkaStatus"
+            class="min-height-card"
+          >
+            <template slot="content">
+              <NsButton
+                v-if="name === 'kafbat' && kafka.ui_url"
+                kind="ghost"
+                :icon="Launch20"
+                :disabled="!isComponentActive('kafbat')"
+                @click="openDashboard"
+              >
+                {{ $t("status.open_dashboard") }}
+              </NsButton>
+            </template>
+          </NsInfoCard>
+        </cv-column>
+      </cv-row>
+    </template>
     <!-- services -->
     <cv-row>
       <cv-column class="page-subtitle">
@@ -314,9 +351,15 @@ export default {
         page: "status",
       },
       urlCheckInterval: null,
-      isRedirectChecked: false,
-      redirectTimeout: 0,
-      host: "",
+      kafka: {
+        configured: false,
+        broker: { state: "", ready: false },
+        components: {},
+        bootstrap: "",
+        version: "",
+        ui_url: "",
+        clients_count: 0,
+      },
       status: {
         instance: "",
         services: [],
@@ -325,13 +368,20 @@ export default {
       },
       backupRepositories: [],
       backups: [],
+      actionOf: {
+        getKafkaStatus: "get-kafka-status",
+        getStatus: "get-status",
+        listBackupRepositories: "list-backup-repositories",
+        listBackups: "list-backups",
+      },
       loading: {
+        getKafkaStatus: false,
         getStatus: false,
         listBackupRepositories: false,
         listBackups: false,
-        getConfiguration: false,
       },
       error: {
+        getKafkaStatus: "",
         getStatus: "",
         listBackupRepositories: "",
         listBackups: "",
@@ -340,6 +390,29 @@ export default {
   },
   computed: {
     ...mapState(["instanceName", "instanceLabel", "core", "appName"]),
+    errors() {
+      const result = {};
+      for (const key in this.error) {
+        if (this.error[key]) {
+          result[key] = this.error[key];
+        }
+      }
+      return result;
+    },
+    kafkaTitle() {
+      if (!this.kafka.configured) {
+        return this.$t("status.not_configured");
+      }
+      return this.kafka.broker.ready
+        ? this.$t("status.broker_ready", { version: this.kafka.version })
+        : this.$t("status.broker_not_ready");
+    },
+    kafkaDescription() {
+      if (!this.kafka.configured) {
+        return this.$t("status.kafka");
+      }
+      return this.$t("status.bootstrap", { bootstrap: this.kafka.bootstrap });
+    },
     installationNodeTitle() {
       if (this.status && this.status.node) {
         if (this.status.node_ui_name) {
@@ -369,42 +442,50 @@ export default {
     clearInterval(this.urlCheckInterval);
     next();
   },
-  mounted() {
-    this.redirectTimeout = setTimeout(
-      () => (this.isRedirectChecked = true),
-      200
-    );
-  },
-  beforeUnmount() {
-    clearTimeout(this.redirectTimeout);
-  },
   created() {
-    this.getConfiguration();
+    this.getKafkaStatus();
     this.getStatus();
     this.listBackupRepositories();
   },
   methods: {
-    goToWebapp() {
-      window.open(`https://${this.host}`, "_blank");
+    isComponentActive(name) {
+      const c = this.kafka.components[name];
+      return c && c.state === "active";
     },
-    async getConfiguration() {
-      this.loading.getConfiguration = true;
-      this.error.getConfiguration = "";
-      const taskAction = "get-configuration";
+    componentDescription(name) {
+      const c = this.kafka.components[name];
+      if (!c || !c.enabled) {
+        return this.$t("status.component_disabled");
+      }
+      return this.$t("status.component_state", {
+        state: this.$te("status.state_" + c.state)
+          ? this.$t("status.state_" + c.state)
+          : c.state,
+      });
+    },
+    openDashboard() {
+      window.open(this.kafka.ui_url, "_blank");
+    },
+    async getKafkaStatus() {
+      this.loading.getKafkaStatus = true;
+      this.error.getKafkaStatus = "";
+      const taskAction = "get-kafka-status";
       const eventId = this.getUuid();
-
-      // register to task error
       this.core.$root.$once(
         `${taskAction}-aborted-${eventId}`,
-        this.getConfigurationAborted
+        (taskResult, taskContext) => {
+          console.error(`${taskContext.action} aborted`, taskResult);
+          this.error.getKafkaStatus = this.$t("error.generic_error");
+          this.loading.getKafkaStatus = false;
+        }
       );
-
-      // register to task completion
       this.core.$root.$once(
         `${taskAction}-completed-${eventId}`,
-        this.getConfigurationCompleted
+        (taskContext, taskResult) => {
+          this.kafka = taskResult.output;
+          this.loading.getKafkaStatus = false;
+        }
       );
-
       const res = await to(
         this.createModuleTaskForApp(this.instanceName, {
           action: taskAction,
@@ -416,23 +497,11 @@ export default {
         })
       );
       const err = res[0];
-
       if (err) {
         console.error(`error creating task ${taskAction}`, err);
-        this.error.getConfiguration = this.getErrorMessage(err);
-        this.loading.getConfiguration = false;
-        return;
+        this.error.getKafkaStatus = this.getErrorMessage(err);
+        this.loading.getKafkaStatus = false;
       }
-    },
-    getConfigurationAborted(taskResult, taskContext) {
-      console.error(`${taskContext.action} aborted`, taskResult);
-      this.error.getConfiguration = this.$t("error.generic_error");
-      this.loading.getConfiguration = false;
-    },
-    getConfigurationCompleted(taskContext, taskResult) {
-      const config = taskResult.output;
-      this.host = config.host;
-      this.loading.getConfiguration = false;
     },
     async getStatus() {
       this.loading.getStatus = true;

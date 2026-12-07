@@ -1,0 +1,39 @@
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Optional Kafbat UI dashboard, behind Traefik, with OIDC login. It
+# connects to the internal listener as the module admin. Settings in
+# state/kafbat/ns8.yaml, secrets in the 0600 env file state/kafbat.env.
+#
+[Unit]
+Description=Kafbat UI dashboard of Apache Kafka
+BindsTo=kafka.service
+After=kafka.service kafka-app.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+Environment=PODMAN_SYSTEMD_UNIT=%n
+EnvironmentFile=%S/state/environment
+WorkingDirectory=%S/state
+Restart=always
+# The JVM and Redpanda Connect exit with 143 on SIGTERM
+SuccessExitStatus=143
+RestartSec=10
+TimeoutStartSec=300
+TimeoutStopSec=60
+ExecStartPre=runagent kafka-prepare kafbat
+ExecStart=/usr/bin/podman run --pod-id-file %t/kafka.pod-id \
+    --replace --name %N \
+    --sdnotify=conmon --cgroups=no-conmon \
+    --env-file=%S/state/kafbat.env \
+    --volume=%S/state/kafbat:/etc/kafkaui/ns8:Z \
+    ${KAFKA_UI_IMAGE}
+ExecStop=/usr/bin/podman stop --ignore -t 30 %N
+ExecStopPost=/usr/bin/podman rm --ignore -f --volumes %N
+
+[Install]
+WantedBy=kafka.service

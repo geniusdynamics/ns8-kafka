@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Kafka clients of other modules: IDs, user names, topics and consumer
+# group prefixes, from the registry of grant-client. No secrets: readers
+# can run it.
+
+import json
+import sys
+import kafka_ns8 as kf
+
+clients = [{k: c.get(k, d) for k, d in (("client_id", ""), ("username", ""), ("produce", []), ("consume", []),
+                                        ("group_prefix", ""), ("updated", 0))}
+           for c in kf.load_clients().values()]
+json.dump({"clients": sorted(clients, key=lambda c: c["client_id"])}, fp=sys.stdout)

@@ -1,0 +1,11 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Revoked Kafka client",
+    "$id": "http://nethserver.org/json-schema/task/output/kafka/revoke-client",
+    "type": "object",
+    "required": ["client_id", "revoked"],
+    "properties": {
+        "client_id": {"type": "string"},
+        "revoked": {"type": "boolean"}
+    }
+}

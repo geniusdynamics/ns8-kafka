@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Give back the pipeline credentials obtained from ns8-nats and
+# ns8-seaweedfs. Best effort: the providers also revoke them when they
+# receive the module-removed event. Traefik drops the dashboard route by
+# itself.
+#
+
+import kafka_ns8 as kf
+
+if kf.env("BRIDGE_GRANT"):
+    kf.try_revoke(kf.env("BRIDGE_NATS"), "bridge")
+if kf.env("ARCHIVE_GRANT"):
+    kf.try_revoke(kf.env("ARCHIVE_S3"), "archive")

@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Store the settings and obtain the credentials of other modules:
+# - dashboard login: OIDC client in an ns8-idp realm (register-client),
+#   or the manual client secret (write-only input)
+# - bridge: NATS user from the ns8-nats instance (grant-client)
+# - archive: S3 credentials from the ns8-seaweedfs instance (grant-client)
+# Credentials of a provider no longer used are revoked. Secrets go to the
+# 0600 file state/secrets.env only.
+#
+
+import json
+import os
+import sys
+import agent
+import kafka_ns8 as kf
+
+data = json.load(sys.stdin)
+previous = kf.current_settings()
+s = kf.merge_settings(data)
+envmap = kf.settings_env(s)
+envmap["KAFKA_CONFIGURED"] = "1"
+
+# The helpers read the settings from os.environ
+os.environ.update(envmap)
+
+# Dashboard login
+was_idp = previous["oidc_provider"] not in ("", kf.OIDC_MANUAL) and kf.env("KAFBAT_OIDC_DOMAIN_BOUND") == "1"
+if s["ui_enabled"] and s["oidc_provider"] == kf.OIDC_MANUAL:
+    if data.get("oidc_client_secret"):
+        kf.update_secrets(KAFBAT_OIDC_CLIENT_SECRET=data["oidc_client_secret"])
+elif s["ui_enabled"]:
+    try:
+        oidc = kf.register_oidc_client()
+    except Exception as ex:
+        kf.error(f"Cannot register the OIDC client of the dashboard: {ex}")
+        sys.exit(1)
+    envmap.update({"KAFBAT_OIDC_ISSUER": oidc["issuer"], "KAFBAT_OIDC_CLIENT_ID": oidc["client_id"],
+                   "KAFBAT_OIDC_DOMAIN_BOUND": "1"})
+    os.environ.update(envmap)
+if was_idp and not (s["ui_enabled"] and s["oidc_provider"] not in ("", kf.OIDC_MANUAL)):
+    # The user domain was bound for the dashboard only
+    if agent.bind_user_domains([]):
+        envmap["KAFBAT_OIDC_DOMAIN_BOUND"] = "0"
+    else:
+        kf.warning("Cannot unbind the user domain of the dashboard")
+
+# Bridge
+b, pb = s["bridge"], previous["bridge"]
+sec = kf.read_secrets()
+if b["enabled"]:
+    marker = kf.grant_marker("bridge")
+    if marker != kf.env("BRIDGE_GRANT") or not sec.get("BRIDGE_NATS_PASSWORD"):
+        if pb["nats_module"] and pb["nats_module"] != b["nats_module"] and kf.env("BRIDGE_GRANT"):
+            kf.try_revoke(pb["nats_module"], "bridge")
+        try:
+            envmap["BRIDGE_GRANT"] = kf.grant_bridge_credentials()
+        except Exception as ex:
+            kf.error(f"Cannot obtain the NATS credentials of the bridge: {ex}")
+            sys.exit(1)
+elif kf.env("BRIDGE_GRANT"):
+    kf.try_revoke(pb["nats_module"], "bridge")
+    kf.update_secrets(BRIDGE_NATS_USER=None, BRIDGE_NATS_PASSWORD=None, BRIDGE_NATS_URLS=None)
+    envmap["BRIDGE_GRANT"] = ""
+
+# Archive
+a, pa = s["archive"], previous["archive"]
+if a["enabled"]:
+    marker = kf.grant_marker("archive")
+    if marker != kf.env("ARCHIVE_GRANT") or not sec.get("ARCHIVE_S3_SECRET_KEY"):
+        if pa["s3_module"] and pa["s3_module"] != a["s3_module"] and kf.env("ARCHIVE_GRANT"):
+            kf.try_revoke(pa["s3_module"], "archive")
+        try:
+            envmap["ARCHIVE_GRANT"] = kf.grant_archive_credentials()
+        except Exception as ex:
+            kf.error(f"Cannot obtain the S3 credentials of the archive: {ex}")
+            sys.exit(1)
+elif kf.env("ARCHIVE_GRANT"):
+    kf.try_revoke(pa["s3_module"], "archive")
+    kf.update_secrets(ARCHIVE_S3_ACCESS_KEY=None, ARCHIVE_S3_SECRET_KEY=None, ARCHIVE_S3_ENDPOINT=None,
+                      ARCHIVE_S3_REGION=None, ARCHIVE_S3_BUCKET=None)
+    envmap["ARCHIVE_GRANT"] = ""
+
+agent.mset_env(envmap)

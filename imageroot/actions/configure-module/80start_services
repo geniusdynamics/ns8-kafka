@@ -1,17 +1,73 @@
-#!/bin/bash
+#!/usr/bin/env python3
 
 #
-# Copyright (C) 2023 Nethesis S.r.l.
+# Copyright (C) 2026 Genius Dynamics
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-set -e
 
-# Redirect any output to the journal (stderr)
-exec 1>&2
+#
+# Start the pod and the broker, then the optional units. A unit restarts
+# only when its rendered configuration changed, so saving the same
+# settings does not interrupt the producers.
+#
+# The pipelines connect to Kafka with their own SCRAM users (ns8-bridge,
+# ns8-archive), limited by ACLs to their topics; they are created here,
+# once the broker answers, before the pipelines start.
+#
 
-# If the control reaches this step, the service can be enabled and started
+import sys
+import agent
+import kafka_ns8 as kf
 
-touch smarthost.env
+kf.reload_environment()
 
-systemctl --user enable kickstart.service
-systemctl --user restart kickstart.service
+# Optional units that must not run
+for component in kf.OPTIONAL:
+    if not kf.component_enabled(component):
+        kf.systemctl("disable", "--now", kf.UNITS[component])
+
+broker_changed = kf.render_changed("broker")
+kf.systemctl("enable", kf.UNITS["pod"], check=True)
+if not kf.unit_active("pod"):
+    kf.systemctl("start", kf.UNITS["pod"], check=True)
+elif broker_changed or not kf.unit_active("broker"):
+    kf.systemctl("restart", kf.UNITS["broker"], check=True)
+
+if not kf.wait_ready(timeout=300):
+    kf.error("The Kafka broker does not answer")
+    sys.exit(1)
+agent.set_progress(60)
+
+sec = kf.read_secrets()
+
+# Kafka user of the bridge: produces to the bridge topic
+if kf.component_enabled("bridge"):
+    password = sec.get("BRIDGE_KAFKA_PASSWORD") or kf.new_password()
+    kf.update_secrets(BRIDGE_KAFKA_PASSWORD=password)
+    topic = {"name": kf.env("BRIDGE_TOPIC"), "partitions": int(kf.env("BRIDGE_PARTITIONS", "3")),
+             "retention_hours": int(kf.env("BRIDGE_RETENTION_HOURS", "720"))}
+    kf.grant_user(kf.BRIDGE_USER, password, [topic], [topic["name"]], [], "")
+elif sec.get("BRIDGE_KAFKA_PASSWORD"):
+    kf.revoke_user(kf.BRIDGE_USER)
+    kf.update_secrets(BRIDGE_KAFKA_PASSWORD=None)
+
+# Kafka user of the archive: consumes the archived topics in its group.
+# Missing topics are created with the broker defaults.
+if kf.component_enabled("archive"):
+    password = sec.get("ARCHIVE_KAFKA_PASSWORD") or kf.new_password()
+    kf.update_secrets(ARCHIVE_KAFKA_PASSWORD=password)
+    topics = kf.env_list("ARCHIVE_TOPICS")
+    kf.grant_user(kf.ARCHIVE_USER, password, [{"name": t} for t in topics], [], topics, kf.archive_group())
+elif sec.get("ARCHIVE_KAFKA_PASSWORD"):
+    kf.revoke_user(kf.ARCHIVE_USER)
+    kf.update_secrets(ARCHIVE_KAFKA_PASSWORD=None)
+agent.set_progress(80)
+
+for component in kf.OPTIONAL:
+    if not kf.component_enabled(component):
+        continue
+    unit = kf.UNITS[component]
+    changed = kf.render_changed(component)
+    kf.systemctl("enable", unit, check=True)
+    if changed or not kf.unit_active(component):
+        kf.systemctl("restart", unit, check=True)

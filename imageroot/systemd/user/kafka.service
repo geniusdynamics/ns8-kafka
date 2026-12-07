@@ -1,0 +1,34 @@
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Pod of the module. It publishes the Kafka client listener on the node
+# cluster VPN address and the dashboard port on loopback (kafka-prepare).
+# The optional units (kafbat-app, bridge-app, archive-app) are pulled in
+# when they are enabled (WantedBy=kafka.service). Wants, not Requires: a
+# restart of the broker (it reloads the PLAIN users) must not restart the
+# pod and the other containers.
+#
+[Unit]
+Description=Apache Kafka pod
+Wants=kafka-app.service
+Before=kafka-app.service kafbat-app.service bridge-app.service archive-app.service
+
+[Service]
+Type=forking
+Environment=PODMAN_SYSTEMD_UNIT=%n
+EnvironmentFile=%S/state/environment
+WorkingDirectory=%S/state
+Restart=always
+TimeoutStopSec=70
+ExecStartPre=/bin/rm -f %t/kafka.pid %t/kafka.pod-id
+ExecStartPre=runagent kafka-prepare pod %t/kafka.pid %t/kafka.pod-id
+ExecStart=/usr/bin/podman pod start --pod-id-file %t/kafka.pod-id
+ExecStop=/usr/bin/podman pod stop --ignore --pod-id-file %t/kafka.pod-id -t 10
+ExecStopPost=/usr/bin/podman pod rm --ignore -f --pod-id-file %t/kafka.pod-id
+PIDFile=%t/kafka.pid
+
+[Install]
+WantedBy=default.target

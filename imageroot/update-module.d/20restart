@@ -1,15 +1,19 @@
-#!/bin/bash
+#!/usr/bin/env python3
 
 #
-# Copyright (C) 2023 Nethesis S.r.l.
+# Copyright (C) 2026 Genius Dynamics
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 
-# If the control reaches this step, the service can be enabled and started
+#
+# Restart the pod with the new images: the broker and the enabled
+# optional units start again with it.
+#
 
-set -e
+import sys
+import agent
+import kafka_ns8 as kf
 
-# Redirect any output to the journal (stderr)
-exec 1>&2
-
-systemctl --user try-restart kickstart.service
+if not kf.configured():
+    sys.exit(0)
+agent.run_helper("systemctl", "--user", "try-restart", kf.UNITS["pod"])

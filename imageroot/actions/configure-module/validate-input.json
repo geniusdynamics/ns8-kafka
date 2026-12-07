@@ -1,35 +1,138 @@
 {
     "$schema": "http://json-schema.org/draft-07/schema#",
-    "title": "Configure kickstart",
-    "$id": "http://nethserver.org/json-schema/task/input/kickstart/configure-module",
-    "description": "Configure kickstart",
+    "title": "Configure kafka",
+    "$id": "http://nethserver.org/json-schema/task/input/kafka/configure-module",
+    "description": "Configure the Kafka broker, the optional Kafbat UI dashboard and the optional bridge (NATS JetStream to Kafka) and archive (Kafka to S3) pipelines. Attributes missing from the input keep their current value.",
     "examples": [
+        {},
         {
-            "host": "kickstart.domain.org",
-            "http2https": true,
-            "lets_encrypt": true
+            "retention_hours": 168,
+            "heap_mb": 512
+        },
+        {
+            "ui_enabled": true,
+            "ui_host": "kafka.example.org",
+            "ui_lets_encrypt": true,
+            "oidc_provider": "idp1",
+            "oidc_domain": "ad.example.org",
+            "oidc_allowed_groups": ["kafka-admins"]
+        },
+        {
+            "ui_enabled": true,
+            "ui_host": "kafka.example.org",
+            "oidc_provider": "manual",
+            "oidc_issuer": "https://sso.example.org/realms/main",
+            "oidc_client_id": "kafbat",
+            "oidc_client_secret": "s3cr3t"
+        },
+        {
+            "bridge": {
+                "enabled": true,
+                "nats_module": "nats1",
+                "subjects": ["kumomta.kumomta1.>"],
+                "stream": "KUMOMTA_KUMOMTA1",
+                "topic": "kumomta.logs",
+                "partitions": 3,
+                "retention_hours": 720
+            },
+            "archive": {
+                "enabled": true,
+                "s3_module": "seaweedfs1",
+                "bucket": "kumomta-logs",
+                "topics": ["kumomta.logs"]
+            }
         }
     ],
     "type": "object",
-    "required": [
-        "host"
-    ],
+    "additionalProperties": false,
     "properties": {
-        "host": {
+        "retention_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 87600,
+            "description": "Default retention of the topics, in hours (log.retention.hours). Topics created by grant-client can have their own"
+        },
+        "heap_mb": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 32768,
+            "description": "JVM heap of the broker in MiB. The broker also uses the page cache of the node"
+        },
+        "ui_enabled": {
+            "type": "boolean",
+            "description": "Run the Kafbat UI dashboard. It needs ui_host and an OIDC provider: the dashboard is never exposed without authentication"
+        },
+        "ui_host": {
             "type": "string",
-            "description": "Host name for the application, like 'kickstart.domain.org'",
-            "format": "hostname",
-            "pattern": "\\."
+            "pattern": "^$|^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$",
+            "description": "Host name of the dashboard route"
         },
-        "lets_encrypt": {
+        "ui_http2https": {
             "type": "boolean",
-            "title": "Let's Encrypt certificate",
-            "description": "Request a valid Let's Encrypt certificate."
+            "description": "Redirect HTTP requests of the dashboard to HTTPS"
         },
-        "http2https": {
+        "ui_lets_encrypt": {
             "type": "boolean",
-            "title": "HTTP to HTTPS redirection",
-            "description": "Redirect all the HTTP requests to HTTPS"
+            "description": "Request a Let's Encrypt certificate for ui_host"
+        },
+        "ui_heap_mb": {
+            "type": "integer",
+            "minimum": 128,
+            "maximum": 4096,
+            "description": "JVM heap of the dashboard in MiB"
+        },
+        "oidc_provider": {
+            "type": "string",
+            "pattern": "^$|^manual$|^[a-z][a-z0-9_-]*[0-9]+$",
+            "description": "Module ID of an ns8-idp instance (the dashboard registers its OIDC client in the realm of oidc_domain), or manual (oidc_issuer, oidc_client_id, oidc_client_secret)"
+        },
+        "oidc_domain": {
+            "type": "string",
+            "description": "With an ns8-idp provider: the user domain whose realm the users log in to. The module is bound to it"
+        },
+        "oidc_issuer": {
+            "type": "string",
+            "description": "With the manual provider: OIDC issuer URL, for example https://sso.example.org/realms/main"
+        },
+        "oidc_client_id": {
+            "type": "string",
+            "description": "With the manual provider: OIDC client ID. The redirect URI is https://<ui_host>/login/oauth2/code/ns8"
+        },
+        "oidc_client_secret": {
+            "type": "string",
+            "description": "With the manual provider: OIDC client secret. Write-only: empty keeps the current one"
+        },
+        "oidc_allowed_groups": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1},
+            "description": "If not empty, only users with one of these groups in the groups claim of their token can use the dashboard. Otherwise every user who can log in has full access"
+        },
+        "bridge": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "NATS JetStream to Kafka pipeline (Redpanda Connect). NATS credentials come from the grant-client action of the ns8-nats instance",
+            "properties": {
+                "enabled": {"type": "boolean"},
+                "nats_module": {"type": "string", "pattern": "^$|^[a-z][a-z0-9_-]*[0-9]+$", "description": "Module ID of the ns8-nats instance"},
+                "subjects": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "NATS subjects to consume, for example kumomta.kumomta1.>"},
+                "stream": {"type": "string", "description": "JetStream stream of the subjects, for example KUMOMTA_KUMOMTA1"},
+                "topic": {"type": "string", "description": "Kafka topic the messages go to, created if missing"},
+                "partitions": {"type": "integer", "minimum": 1, "maximum": 1000},
+                "retention_hours": {"type": "integer", "minimum": 1, "maximum": 87600}
+            }
+        },
+        "archive": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Kafka to S3 pipeline (Redpanda Connect): batches of records as zstd-compressed JSON lines objects, path <topic>/year=YYYY/month=MM/day=DD/hour=HH/<uuid>.jsonl.zst. S3 credentials come from the grant-client action of the ns8-seaweedfs instance",
+            "properties": {
+                "enabled": {"type": "boolean"},
+                "s3_module": {"type": "string", "pattern": "^$|^[a-z][a-z0-9_-]*[0-9]+$", "description": "Module ID of the ns8-seaweedfs instance"},
+                "bucket": {"type": "string", "description": "Bucket of the archive, created by ns8-seaweedfs if missing"},
+                "topics": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Kafka topics to archive"},
+                "batch_count": {"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Records per object (default 50000), per topic partition"},
+                "batch_period_minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "description": "Maximum age of a batch before it is written (default 5)"}
+            }
         }
     }
 }

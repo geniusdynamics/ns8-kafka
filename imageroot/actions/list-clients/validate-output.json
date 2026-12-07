@@ -1,0 +1,24 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Kafka clients",
+    "$id": "http://nethserver.org/json-schema/task/output/kafka/list-clients",
+    "type": "object",
+    "required": ["clients"],
+    "properties": {
+        "clients": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["client_id", "username", "produce", "consume", "group_prefix"],
+                "properties": {
+                    "client_id": {"type": "string"},
+                    "username": {"type": "string"},
+                    "produce": {"type": "array", "items": {"type": "string"}},
+                    "consume": {"type": "array", "items": {"type": "string"}},
+                    "group_prefix": {"type": "string"},
+                    "updated": {"type": "integer"}
+                }
+            }
+        }
+    }
+}

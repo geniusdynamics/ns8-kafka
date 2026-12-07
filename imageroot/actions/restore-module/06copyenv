@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 
 #
-# Copyright (C) 2022 Nethesis S.r.l.
+# Copyright (C) 2026 Genius Dynamics
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 
-import sys
+#
+# Restore the settings. The KRaft cluster ID must match the restored
+# metadata log. Grant markers are not restored: the restored instance has
+# a new module ID and asks the providers for its own credentials.
+#
+
 import json
+import sys
 import agent
+import kafka_ns8 as kf
 
 request = json.load(sys.stdin)
-
-original_environment = request['environment']
-
-for evar in [
-        "TRAEFIK_HOST",
-        "TRAEFIK_HTTP2HTTPS",
-    ]:
-    agent.set_env(evar, original_environment[evar])
-
-agent.dump_env()
+renv = request.get("environment", {})
+names = ["KAFKA_CLUSTER_ID", "KAFKA_RETENTION_HOURS", "KAFKA_HEAP_MB"] + \
+    [k for k in kf.settings_env(kf.current_settings()) if k.startswith(("KAFBAT_", "BRIDGE_", "ARCHIVE_"))]
+agent.mset_env({k: renv[k] for k in names if k in renv})

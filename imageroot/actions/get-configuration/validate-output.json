@@ -1,36 +1,74 @@
 {
     "$schema": "http://json-schema.org/draft-07/schema#",
-    "title": "Get kickstart settings",
-    "$id": "http://nethserver.org/json-schema/task/input/kickstart/get-configuration",
-    "description": "Get kickstart settings",
-    "examples": [
-        {
-            "host": "kickstart.domain.org",
-            "http2https": true,
-            "lets_encrypt": true
-        }
-    ],
+    "title": "Get kafka configuration",
+    "$id": "http://nethserver.org/json-schema/task/output/kafka/get-configuration",
     "type": "object",
     "required": [
+        "configured",
+        "retention_hours",
+        "heap_mb",
+        "ui_enabled",
+        "ui_host",
+        "oidc_provider",
+        "bridge",
+        "archive",
         "host",
-        "http2https",
-        "lets_encrypt"
+        "port",
+        "bootstrap",
+        "oidc_client_secret_set"
     ],
     "properties": {
-        "host": {
-            "type": "string",
-            "description": "Host name for the application, like 'kickstart.domain.org'",
-            "format": "idn-hostname"
+        "configured": {"type": "boolean"},
+        "retention_hours": {"type": "integer"},
+        "heap_mb": {"type": "integer"},
+        "ui_enabled": {"type": "boolean"},
+        "ui_host": {"type": "string"},
+        "ui_http2https": {"type": "boolean"},
+        "ui_lets_encrypt": {"type": "boolean"},
+        "ui_heap_mb": {"type": "integer"},
+        "oidc_provider": {"type": "string"},
+        "oidc_domain": {"type": "string"},
+        "oidc_issuer": {"type": "string"},
+        "oidc_client_id": {"type": "string"},
+        "oidc_client_secret_set": {"type": "boolean"},
+        "oidc_redirect_uri": {"type": "string"},
+        "oidc_allowed_groups": {"type": "array", "items": {"type": "string"}},
+        "bridge": {
+            "type": "object",
+            "properties": {
+                "enabled": {"type": "boolean"},
+                "nats_module": {"type": "string"},
+                "subjects": {"type": "array", "items": {"type": "string"}},
+                "stream": {"type": "string"},
+                "topic": {"type": "string"},
+                "partitions": {"type": "integer"},
+                "retention_hours": {"type": "integer"},
+                "granted": {"type": "boolean"}
+            }
         },
-        "lets_encrypt": {
-            "type": "boolean",
-            "title": "Let's Encrypt certificate",
-            "description": "Request a valid Let's Encrypt certificate."
+        "archive": {
+            "type": "object",
+            "properties": {
+                "enabled": {"type": "boolean"},
+                "s3_module": {"type": "string"},
+                "bucket": {"type": "string"},
+                "topics": {"type": "array", "items": {"type": "string"}},
+                "batch_count": {"type": "integer"},
+                "batch_period_minutes": {"type": "integer"},
+                "granted": {"type": "boolean"}
+            }
         },
-        "http2https": {
-            "type": "boolean",
-            "title": "HTTP to HTTPS redirection",
-            "description": "Redirect all the HTTP requests to HTTPS"
-        }
+        "host": {"type": "string"},
+        "port": {"type": "integer"},
+        "bootstrap": {"type": "string"},
+        "security_protocol": {"type": "string"},
+        "sasl_mechanism": {"type": "string"},
+        "sasl_mechanisms": {"type": "array", "items": {"type": "string"}},
+        "version": {"type": "string"},
+        "node_id": {"type": "string"},
+        "nats_modules": {"type": "array", "items": {"type": "string"}},
+        "s3_modules": {"type": "array", "items": {"type": "string"}},
+        "oidc_providers": {"type": "array", "items": {"type": "string"}},
+        "user_domains": {"type": "array", "items": {"type": "string"}}
     }
 }

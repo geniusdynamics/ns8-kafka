@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# A module was removed:
+# - if it was a Kafka client, delete its SCRAM user and ACLs
+# - if it provided the NATS stream of the bridge, the S3 bucket of the
+#   archive or the OIDC login of the dashboard, turn that feature off
+#
+
+import json
+import os
+import sys
+import agent
+import agent.tasks
+import kafka_ns8 as kf
+
+event = json.load(sys.stdin)
+removed = event.get("module") or ""
+if not kf.configured() or not removed or removed == kf.env("MODULE_ID"):
+    sys.exit(0)
+
+clients = kf.load_clients()
+if removed in clients:
+    try:
+        if not kf.require_broker():
+            raise RuntimeError("Kafka is not running")
+        kf.revoke_user(kf.client_username(removed))
+        kf.set_plain_user(kf.client_username(removed), None)
+        kf.apply_plain_users()
+        print(f"Kafka client {removed} revoked", file=sys.stderr)
+    except Exception as ex:
+        kf.warning(f"Cannot revoke the Kafka client {removed}: {ex}")
+    clients.pop(removed, None)
+    kf.save_clients(clients)
+
+envmap = {}
+if kf.env_bool("BRIDGE_ENABLED") and kf.env("BRIDGE_NATS") == removed:
+    kf.warning(f"The bridge is turned off: its NATS server {removed} was removed")
+    kf.systemctl("disable", "--now", kf.UNITS["bridge"])
+    kf.update_secrets(BRIDGE_NATS_USER=None, BRIDGE_NATS_PASSWORD=None, BRIDGE_NATS_URLS=None)
+    envmap.update({"BRIDGE_ENABLED": "0", "BRIDGE_GRANT": ""})
+if kf.env_bool("ARCHIVE_ENABLED") and kf.env("ARCHIVE_S3") == removed:
+    kf.warning(f"The archive is turned off: its S3 server {removed} was removed")
+    kf.systemctl("disable", "--now", kf.UNITS["archive"])
+    kf.update_secrets(ARCHIVE_S3_ACCESS_KEY=None, ARCHIVE_S3_SECRET_KEY=None, ARCHIVE_S3_ENDPOINT=None,
+                      ARCHIVE_S3_REGION=None, ARCHIVE_S3_BUCKET=None)
+    envmap.update({"ARCHIVE_ENABLED": "0", "ARCHIVE_GRANT": ""})
+if kf.env_bool("KAFBAT_ENABLED") and kf.env("KAFBAT_OIDC_PROVIDER") == removed:
+    kf.warning(f"The dashboard is turned off: its OIDC provider {removed} was removed")
+    kf.systemctl("disable", "--now", kf.UNITS["kafbat"])
+    agent.tasks.run(agent_id=agent.resolve_agent_id("traefik@node"), action="delete-route",
+                    data={"instance": os.environ["MODULE_ID"]}, extra={"isNotificationHidden": True})
+    kf.update_secrets(KAFBAT_OIDC_CLIENT_SECRET=None)
+    envmap.update({"KAFBAT_ENABLED": "0", "KAFBAT_ROUTE": "0"})
+if envmap:
+    agent.mset_env(envmap)

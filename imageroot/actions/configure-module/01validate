@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Genius Dynamics
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Validate the settings. Attributes missing from the input keep their
+# current value, so restore and clone can pass only what changes.
+#
+
+import json
+import os
+import sys
+import agent
+import kafka_ns8 as kf
+
+agent.set_weight(os.path.basename(__file__), 0)
+
+data = json.load(sys.stdin)
+s = kf.merge_settings(data)
+fail = kf.validation_error
+
+if s["ui_enabled"]:
+    host = s["ui_host"]
+    if not host:
+        fail("ui_host", host, "required")
+    if host != kf.env("KAFBAT_HOST") and agent.http_route_in_use(domain=host):
+        fail("ui_host", host, "domain_already_used_in_traefik")
+    provider = s["oidc_provider"]
+    if not provider:
+        fail("oidc_provider", provider, "required")
+    if provider == kf.OIDC_MANUAL:
+        if not s["oidc_issuer"].startswith(("https://", "http://")):
+            fail("oidc_issuer", s["oidc_issuer"], "invalid_url")
+        if not s["oidc_client_id"]:
+            fail("oidc_client_id", "", "required")
+        if not data.get("oidc_client_secret") and not kf.read_secrets().get("KAFBAT_OIDC_CLIENT_SECRET"):
+            fail("oidc_client_secret", "", "required")
+    else:
+        if provider not in kf.provider_ids("oidc", "http"):
+            fail("oidc_provider", provider, "oidc_provider_not_found")
+        if not s["oidc_domain"]:
+            fail("oidc_domain", "", "required")
+        if s["oidc_domain"] not in kf.user_domains():
+            fail("oidc_domain", s["oidc_domain"], "user_domain_not_found")
+    for value, what in [(s["oidc_issuer"], "oidc_issuer"), (s["oidc_client_id"], "oidc_client_id")] + \
+            [(g, "oidc_allowed_groups") for g in s["oidc_allowed_groups"]]:
+        if not kf.SAFE_VALUE_RE.match(value):
+            fail(what, value, "invalid")
+
+b = s["bridge"]
+if b["enabled"]:
+    if not b["nats_module"]:
+        fail("bridge_nats_module", "", "required")
+    if b["nats_module"] not in kf.provider_ids("nats", "tcp"):
+        fail("bridge_nats_module", b["nats_module"], "nats_module_not_found")
+    if not b["subjects"]:
+        fail("bridge_subjects", "", "required")
+    for subject in b["subjects"]:
+        if not kf.SUBJECT_RE.match(subject):
+            fail("bridge_subjects", subject, "invalid")
+    if not kf.STREAM_RE.match(b["stream"]):
+        fail("bridge_stream", b["stream"], "invalid")
+    if not kf.TOPIC_RE.match(b["topic"]) or b["topic"].startswith("__"):
+        fail("bridge_topic", b["topic"], "invalid")
+
+a = s["archive"]
+if a["enabled"]:
+    if not a["s3_module"]:
+        fail("archive.s3_module", "", "required")
+    if a["s3_module"] not in kf.provider_ids("s3", "tcp"):
+        fail("archive.s3_module", a["s3_module"], "s3_module_not_found")
+    if not kf.BUCKET_RE.match(a["bucket"]):
+        fail("archive_bucket", a["bucket"], "invalid")
+    if not a["topics"]:
+        fail("archive_topics", "", "required")
+    for topic in a["topics"]:
+        if not kf.TOPIC_RE.match(topic) or topic.startswith("__"):
+            fail("archive_topics", topic, "invalid")
