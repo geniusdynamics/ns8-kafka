@@ -17,7 +17,7 @@ repobase="${REPOBASE:-ghcr.io/geniusdynamics}"
 reponame="kafka"
 # Node.js 25+ no longer ships Corepack, install it from npm
 # renovate: datasource=npm packageName=corepack
-corepack_version=0.36.0
+corepack_version=0.37.0
 
 # Create a new empty container image
 container=$(buildah from scratch)
@@ -25,7 +25,7 @@ container=$(buildah from scratch)
 # Reuse existing nodebuilder-kafka container, to speed up builds
 if ! buildah containers --format "{{.ContainerName}}" | grep -q nodebuilder-kafka; then
     echo "Pulling NodeJS runtime..."
-    buildah from --name nodebuilder-kafka -v "${PWD}:/usr/src:Z" docker.io/library/node:26.13.1-slim
+    buildah from --name nodebuilder-kafka -v "${PWD}:/usr/src:Z" docker.io/library/node:26.15.0-slim
     buildah run nodebuilder-kafka sh -c "npm install -g corepack@${corepack_version} && corepack enable"
 fi
 
@@ -58,7 +58,7 @@ buildah config --entrypoint=/ \
     --label="org.nethserver.rootfull=0" \
     --label="org.nethserver.min-core=3.13.0" \
     --label="org.nethserver.volumes=kafka-data" \
-    --label="org.nethserver.images=docker.io/apache/kafka:4.4.0 ghcr.io/kafbat/kafka-ui:v1.5.1 docker.io/redpandadata/connect:4.121.0" \
+    --label="org.nethserver.images=docker.io/apache/kafka:4.4.0 ghcr.io/kafbat/kafka-ui:v1.5.1 docker.io/redpandadata/connect:4.123.0" \
     "${container}"
 # Commit the image
 buildah commit "${container}" "${repobase}/${reponame}"
