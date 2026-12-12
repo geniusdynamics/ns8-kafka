@@ -54,8 +54,8 @@ Inside the module, everything runs in one rootless pod `kafka`:
 | `kafka.service` | pod | publishes the client port on the node cluster VPN address and the dashboard port on loopback |
 | `kafka-app.service` | `docker.io/apache/kafka:4.4.0` | broker and controller |
 | `kafbat-app.service` | `ghcr.io/kafbat/kafka-ui:v1.5.1` | optional dashboard |
-| `bridge-app.service` | `docker.io/redpandadata/connect:4.121.0` | optional bridge |
-| `archive-app.service` | `docker.io/redpandadata/connect:4.121.0` | optional archive |
+| `bridge-app.service` | `docker.io/redpandadata/connect:4.123.0` | optional bridge |
+| `archive-app.service` | `docker.io/redpandadata/connect:4.123.0` | optional archive |
 
 Kafka listeners:
 
